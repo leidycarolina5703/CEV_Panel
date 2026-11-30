@@ -12758,7 +12758,32 @@
             return true;
         }
 
-        async function autoguardarCuentaHosp() {
+        // Los guardados de la cuenta van en fila: uno a la vez. Con señal débil, varios guardados al mismo tiempo
+        // sobre la misma cuenta se estorban entre sí y tardan más (o fallan).
+        let ctaColaGuardado = Promise.resolve(), ctaAutoPend = null;
+        function colaGuardadoHosp(fn) { const p = ctaColaGuardado.then(fn); ctaColaGuardado = p.catch(() => {}); return p; }
+        function autoguardarCuentaHosp() {
+            if (ctaAutoPend) return ctaAutoPend;          // ya hay un guardado automático esperando turno
+            const p = colaGuardadoHosp(() => { ctaAutoPend = null; return autoguardarCuentaHospAhora(); });
+            ctaAutoPend = p;
+            return p;
+        }
+        // Mensaje según la causa real del error (la conexión no es la única posible)
+        function causaErrorGuardadoHosp(e) {
+            const c = String((e && e.code) || '').replace(/^firestore\//, '');
+            const m = String((e && e.message) || '');
+            if (c === 'permission-denied') return 'No se pudo guardar: este usuario no tiene permiso para guardar la cuenta. Avísale a la administradora.';
+            if (c === 'invalid-argument' || /maximum allowed size|exceeds/i.test(m)) return 'No se pudo guardar: Firebase rechazó los datos de la cuenta (' + (c || 'datos') + '). Avísale a la administradora.';
+            if (!c || ['unavailable', 'deadline-exceeded', 'aborted', 'failed-precondition', 'resource-exhausted', 'cancelled', 'unknown', 'internal'].includes(c) || /offline|network|fetch/i.test(m))
+                return 'No se pudo guardar. Revisa tu conexión — reintentando…' + (c && c !== 'unavailable' ? ' (' + c + ')' : '');
+            return 'No se pudo guardar — reintentando… (detalle: ' + c + ')';
+        }
+        // Apenas vuelve la señal (o se regresa a la app) se reintenta sin esperar
+        const reintentarGuardadoHosp = () => { if (cuentaHospDirty && cuentaHospGuardadoFallo && hospEnFormulario) { clearTimeout(cuentaHospAutosaveTimer); autoguardarCuentaHosp(); } };
+        window.addEventListener('online', reintentarGuardadoHosp);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reintentarGuardadoHosp(); });
+
+        async function autoguardarCuentaHospAhora() {
             if (!puedeEditar('cuentas_hosp')) return;
             const ses = cuentaHospSesion;
             const data = recogerCuentaHosp();
@@ -12823,8 +12848,9 @@
                 // Aviso visible de que NO se guardó, y reintento automático
                 cuentaHospDirty = true;
                 const est = document.getElementById('cta-estado-guardado');
-                if (est) est.innerHTML = '<span class="text-red-600"><i class="fa-solid fa-triangle-exclamation"></i> No se pudo guardar. Revisa tu conexión — reintentando…</span>';
-                if (!cuentaHospGuardadoFallo) { showToast("No se pudo guardar la cuenta. Revisa tu conexión.", true); cuentaHospGuardadoFallo = true; }
+                const causa = causaErrorGuardadoHosp(e);
+                if (est) est.innerHTML = '<span class="text-red-600"><i class="fa-solid fa-triangle-exclamation"></i> ' + causa + '</span>';
+                if (!cuentaHospGuardadoFallo) { showToast(/conexión/.test(causa) ? "No se pudo guardar la cuenta. Revisa tu conexión." : causa, true); cuentaHospGuardadoFallo = true; }
                 bannerPendienteHosp(true);
                 clearTimeout(cuentaHospAutosaveTimer);
                 cuentaHospAutosaveTimer = setTimeout(autoguardarCuentaHosp, 5000);
@@ -15626,6 +15652,8 @@
             // Edición concurrente: al guardar se combinan los cambios de todos (no se pisan)
             const btn = document.getElementById('btn-guardar-cuenta');
             btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Guardando...';
+            await colaGuardadoHosp(async () => {
+            const verAntes = cuentaHospVersion;
             try {
                 const id = idGuardarCuentaHosp();
                 const ahora = new Date().toISOString();
@@ -15646,18 +15674,21 @@
                 if (esNuevaId2) escucharCuentaHosp(id);
                 cuentaHospBaseActualizado = ahora;
                 cuentaHospEsNueva = false;
-                cuentaHospDirty = false;
-                clearTimeout(cuentaHospAutosaveTimer);
+                if (verAntes === cuentaHospVersion) { cuentaHospDirty = false; clearTimeout(cuentaHospAutosaveTimer); }
+                cuentaHospGuardadoFallo = false;
+                bannerPendienteHosp(false);
                 var estG = document.getElementById('cta-estado-guardado'); if (estG) estG.innerHTML = '<span class="text-green-600"><i class="fa-solid fa-cloud"></i> Guardado</span>';
                 ocultarAvisoGuardarHosp();
                 renderHistorialHosp();
                 showToast("Cuenta guardada en la nube.");
             } catch (error) {
-                showToast("No se pudo guardar. Revisa la conexión o las reglas de Firestore.", true);
+                const causa = causaErrorGuardadoHosp(error);
+                showToast(/conexión/.test(causa) ? "No se pudo guardar. Revisa la conexión." : causa, true);
                 console.error(error);
             } finally {
                 btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> Guardar ahora';
             }
+            });
         };
 
         window.limpiarFiltroCuentasHosp = function() {
@@ -15966,7 +15997,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-11-27.6';
+        const APP_VERSION = '2026-11-29.1';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
