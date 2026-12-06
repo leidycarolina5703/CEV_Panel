@@ -2227,6 +2227,7 @@
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-3 text-gray-400 text-sm"></i>
                 <input type="text" id="cta-buscar-guardadas" oninput="filtrarGuardadasHosp()" autocomplete="off" placeholder="Buscar por paciente o historia clínica..." class="js-ver w-full pl-9 pr-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#154390] bg-gray-50 text-sm">
             </div>
+            <div id="cta-filtro-fact" class="flex flex-wrap items-center gap-2 mb-3"></div>
             <div class="bg-gray-50 rounded-lg p-3 border border-gray-200 mb-4">
                 <p class="fmt-lbl text-gray-700 mb-1"><i class="fa-regular fa-calendar text-[#154390]"></i> Consultar por fecha de egreso</p>
                 <div class="flex flex-wrap items-end gap-2">
@@ -9699,81 +9700,124 @@
             const fechaTxt = (() => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(campos.fecha || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : val('fecha'); })();
             let y = encabezadoInformePDF(pdf, "Resonancia magnética", "Reporte de resonancia magnética");
 
-            // ---------- Tarjetas ----------
-            const gap = 14, cardW = (W - gap) / 2, filaH = 21;
-            function tarjeta(x, y0, w, tit, filas, alto) {
-                const h = alto || (30 + filas.length * filaH + 6);
-                pdf.setFillColor(...GRISCLARO); pdf.setDrawColor(...BORDE); pdf.setLineWidth(0.8);
-                pdf.roundedRect(x, y0, w, h, 6, 6, 'FD');
-                pdf.setFont(undefined, 'bold'); pdf.setFontSize(9); pdf.setTextColor(...AZUL);
-                pdf.text(tit, x + 12, y0 + 19);
-                let yy = y0 + 38;
-                filas.forEach(f => {
-                    pdf.setFont(undefined, 'normal'); pdf.setFontSize(6.3); pdf.setTextColor(...GRIS);
-                    pdf.text(String(f[0]).toUpperCase(), x + 12, yy);
-                    pdf.setFont(undefined, 'bold'); pdf.setFontSize(9); pdf.setTextColor(40, 40, 40);
-                    pdf.text(String(f[1] || '—'), x + w - 12, yy + 1, { align: 'right', maxWidth: w - 100 });
-                    yy += filaH;
-                });
-                return h;
-            }
-            const filasPac = [["Paciente", val('paciente')], ["Historia clínica", val('historia')], ["Especie", val('especie')], ["Raza", val('raza')], ["Edad", val('edad')], ["Sexo", val('sexo')]];
-            const filasEst = [["Fecha de realización", fechaTxt], ["Médico a cargo", val('medico') !== '—' ? val('medico') : MEDICO_INFORMES]];
-            y = tarjetasParPDF(pdf, y, "INFORMACIÓN DEL PACIENTE", filasPac, "DETALLES DEL ESTUDIO", filasEst);
+            // ---------- Diseño ----------
+            const BORDE2 = [214, 221, 232], LINEA = [232, 236, 242], CEBRA = [247, 249, 252], CLARO = [234, 240, 250], FONDO = [243, 247, 254];
+            const GRIS2 = [110, 118, 130], TXT = [40, 46, 58];
+            const medico = val('medico') !== '—' ? val('medico') : MEDICO_INFORMES;
 
-            // ---------- Secciones ----------
-            function tituloSeccion(t) {
-                pdf.setFillColor(...AZUL); pdf.rect(M, y - 6, 8, 8, 'F');
-                pdf.setFont(undefined, 'bold'); pdf.setFontSize(9); pdf.setTextColor(...AZUL);
-                pdf.text(t.toUpperCase(), M + 14, y);
-                y += 12;
-            }
-            // Recuadro con filas (etiqueta: valor); si no cabe, sigue en la página siguiente
-            function seccionFilas(tit, pares) {
+            // Ficha del paciente y del estudio: una sola tarjeta con 8 datos en cuadrícula (4 × 2)
+            (function fichaPaciente() {
+                const cols = 4, cw = W / cols, padX = 11, cabH = 22;
+                const celdas = [['Paciente', val('paciente')], ['Historia clínica', val('historia')], ['Especie', val('especie')], ['Raza', val('raza')],
+                    ['Edad', val('edad')], ['Sexo', val('sexo')], ['Fecha de realización', fechaTxt], ['Médico a cargo', medico]];
+                pdf.setFont(undefined, 'bold'); pdf.setFontSize(9.5);
+                const med = celdas.map(c => pdf.splitTextToSize(String(c[1]), cw - 2 * padX).slice(0, 2));
+                const nLin = [0, 1].map(r => Math.max(...med.slice(r * cols, r * cols + cols).map(l => l.length)));
+                const altoFila = n => 29 + (n - 1) * 11;
+                const h = cabH + altoFila(nLin[0]) + altoFila(nLin[1]);
+                pdf.setFillColor(255, 255, 255); pdf.setDrawColor(...BORDE2); pdf.setLineWidth(0.7);
+                pdf.roundedRect(M, y, W, h, 6, 6, 'FD');
+                pdf.setFillColor(...AZUL); pdf.roundedRect(M, y, W, cabH, 6, 6, 'F'); pdf.rect(M, y + cabH - 7, W, 7, 'F');
+                pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(255, 255, 255);
+                pdf.text('DATOS DEL PACIENTE Y DEL ESTUDIO', M + 12, y + 14.6);
+                let yy = y + cabH;
+                [0, 1].forEach(r => {
+                    const rh = altoFila(nLin[r]);
+                    if (r === 1) { pdf.setDrawColor(...LINEA); pdf.setLineWidth(0.5); pdf.line(M + 10, yy, M + W - 10, yy); }
+                    for (let c = 0; c < cols; c++) {
+                        const k = r * cols + c, x = M + c * cw;
+                        if (c > 0) { pdf.setDrawColor(...LINEA); pdf.setLineWidth(0.5); pdf.line(x, yy + 7, x, yy + rh - 7); }
+                        pdf.setFont(undefined, 'normal'); pdf.setFontSize(6.8); pdf.setTextColor(...GRIS2);
+                        pdf.text(celdas[k][0].toUpperCase(), x + padX, yy + 12);
+                        pdf.setFont(undefined, 'bold'); pdf.setFontSize(9.5);
+                        if (celdas[k][1] === '—') pdf.setTextColor(185, 190, 198); else pdf.setTextColor(30, 41, 59);
+                        med[k].forEach((ln, i) => pdf.text(ln, x + padX, yy + 23.5 + i * 11));
+                    }
+                    yy += rh;
+                });
+                pdf.setDrawColor(...BORDE2); pdf.setLineWidth(0.7); pdf.roundedRect(M, y, W, h, 6, 6, 'S');
+                y += h + 14;
+            })();
+
+            // ---------- Secciones (tarjeta con encabezado; texto justificado; continúan en la página siguiente) ----------
+            const FS = 9, LH = 12, PAD = 10, CABH = 19, LBLW = 112, GAPF = 6;
+            const lineaJustificada = (ln, x, yy, w, ultima) => {
+                const pal = String(ln).trim().split(/\s+/).filter(Boolean);
+                if (ultima || pal.length < 2) { pdf.text(pal.join(' '), x, yy); return; }
+                const anchoPal = pal.reduce((t, p) => t + pdf.getTextWidth(p), 0);
+                const hueco = (w - anchoPal) / (pal.length - 1);
+                if (hueco > pdf.getTextWidth(' ') * 4) { pdf.text(pal.join(' '), x, yy); return; }   // evita huecos exagerados
+                let xx = x; pal.forEach(p => { pdf.text(p, xx, yy); xx += pdf.getTextWidth(p) + hueco; });
+            };
+            const partir = (txt, ancho) => {
+                const lineas = [], fin = [];
+                String(txt).split(/\r?\n/).forEach(par => { const ls = pdf.splitTextToSize(par, ancho); (ls.length ? ls : ['']).forEach((l, i, a) => { lineas.push(l); fin.push(i === a.length - 1); }); });
+                return { lineas, fin };
+            };
+            function seccion(titulo, pares, opt) {
+                opt = opt || {};
                 pares = pares.filter(pr => String(pr[1] == null ? '' : pr[1]).trim());   // solo lo que se llenó
                 if (!pares.length) return;
-                const LH = 11.5, padTop = 13, anchoVal = W - 24;
-                pdf.setFontSize(8.5);
+                const conEtq = pares.some(pr => String(pr[0]).trim());
+                const xVal = conEtq ? M + PAD + LBLW + 12 : M + PAD;
+                const anchoVal = M + W - PAD - xVal;
                 const filas = pares.map(pr => {
-                    const sinEtiqueta = !String(pr[0]).trim();   // texto libre: va sin etiqueta, a todo el ancho
-                    const lbl = String(pr[0]) + ':';
-                    pdf.setFont(undefined, 'bold'); const lblW = pdf.getTextWidth(lbl);
-                    pdf.setFont(undefined, 'normal');
-                    const txt = (pr[1] || '').toString().trim() || '—';
-                    const ancho = sinEtiqueta ? anchoVal : anchoVal - lblW - 6;
-                    return { lbl, lblW, lineas: pdf.splitTextToSize(txt, ancho), solo: sinEtiqueta };
+                    pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5);
+                    const lbl = String(pr[0]).trim() ? pdf.splitTextToSize(String(pr[0]), LBLW) : [];
+                    pdf.setFont(undefined, 'normal'); pdf.setFontSize(FS);
+                    return { lbl, ...partir(String(pr[1]).trim(), anchoVal) };
                 });
-                if (y + 12 + padTop + LH * 2 + 20 > LIM) { pdf.addPage(); y = TOP; }
-                tituloSeccion(tit);
-                let cajaIni = y, ty = y + padTop;
-                const cerrarCaja = () => { pdf.setDrawColor(...BORDE); pdf.setLineWidth(0.8); pdf.roundedRect(M, cajaIni, W, ty - cajaIni - LH + 10, 5, 5, 'S'); };
-                filas.forEach(f => {
-                    let lineas = f.lineas.slice();
-                    let primera = true;
-                    while (lineas.length) {
-                        if (ty + 4 > LIM) { cerrarCaja(); pdf.addPage(); y = TOP; cajaIni = y; ty = y + padTop; }
-                        const caben = Math.max(1, Math.floor((LIM - ty) / LH) + 1);
-                        const trozo = lineas.slice(0, caben); lineas = lineas.slice(caben);
-                        const xVal = f.solo ? M + 12 : M + 12 + f.lblW + 4;
-                        if (primera && !f.solo) { pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(...AZUL); pdf.text(f.lbl, M + 12, ty); }
-                        pdf.setFont(undefined, 'normal'); pdf.setFontSize(8.5); pdf.setTextColor(50, 50, 50);
-                        pdf.text(trozo, xVal, ty, { lineHeightFactor: LH / 8.5 });
-                        ty += trozo.length * LH;
-                        primera = false;
+                let fi = 0, li = 0, cont = false;
+                while (fi < filas.length) {
+                    if (y + CABH + PAD + LH * 2 + 10 > LIM) { pdf.addPage(); y = TOP; }
+                    // 1) Se planea qué cabe en esta página
+                    const y0 = y, plan = [];
+                    let cy = y0 + CABH + PAD + 6;   // primera línea de texto
+                    while (fi < filas.length) {
+                        const f = filas[fi];
+                        const resto = f.lineas.length - li;
+                        const caben = Math.floor((LIM - 8 - cy) / LH) + 1;
+                        const necesita = Math.max(resto, li === 0 ? f.lbl.length : 0);
+                        if (necesita <= caben) { plan.push({ f, desde: li, hasta: f.lineas.length, lbl: li === 0, y: cy, sep: fi < filas.length - 1 }); cy += necesita * LH + GAPF; fi++; li = 0; continue; }
+                        if (caben >= 2 && (li > 0 || f.lbl.length <= caben)) { plan.push({ f, desde: li, hasta: li + caben, lbl: li === 0, y: cy, sep: false }); li += caben; cy += caben * LH; }
+                        break;
                     }
-                    ty += 3;
-                });
-                cerrarCaja();
-                y = ty - LH + 10 + 14;
+                    const yFin = (plan.length ? cy - (plan[plan.length - 1].hasta === plan[plan.length - 1].f.lineas.length ? GAPF : 0) : cy) - LH + PAD;
+                    const h = yFin - y0;
+                    // 2) Tarjeta
+                    pdf.setFillColor(...(opt.destacar ? FONDO : [255, 255, 255])); pdf.setDrawColor(...BORDE2); pdf.setLineWidth(0.7);
+                    pdf.roundedRect(M, y0, W, h, 6, 6, 'FD');
+                    pdf.setFillColor(...(opt.destacar ? AZUL : CLARO)); pdf.roundedRect(M, y0, W, CABH, 6, 6, 'F'); pdf.rect(M, y0 + CABH - 7, W, 7, 'F');
+                    pdf.setDrawColor(...BORDE2); pdf.setLineWidth(0.7); pdf.roundedRect(M, y0, W, h, 6, 6, 'S');
+                    pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5);
+                    if (opt.destacar) pdf.setTextColor(255, 255, 255); else pdf.setTextColor(...AZUL);
+                    pdf.text(titulo.toUpperCase() + (cont ? '  (continuación)' : ''), M + 12, y0 + 12.8);
+                    // 3) Texto
+                    plan.forEach(pl => {
+                        if (pl.lbl && pl.f.lbl.length) {
+                            pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(...AZUL);
+                            pl.f.lbl.forEach((t, i) => pdf.text(t, M + PAD, pl.y + i * LH));
+                        }
+                        pdf.setFont(undefined, 'normal'); pdf.setFontSize(FS); pdf.setTextColor(...TXT);
+                        for (let i = pl.desde; i < pl.hasta; i++) lineaJustificada(pl.f.lineas[i], xVal, pl.y + (i - pl.desde) * LH, anchoVal, pl.f.fin[i]);
+                        if (pl.sep) {
+                            const n = Math.max(pl.hasta - pl.desde, pl.lbl ? pl.f.lbl.length : 0);
+                            const ys = pl.y + (n - 1) * LH + 4 + GAPF / 2;
+                            pdf.setDrawColor(...LINEA); pdf.setLineWidth(0.5); pdf.line(M + PAD, ys, M + W - PAD, ys);
+                        }
+                    });
+                    y = y0 + h + 10;
+                    cont = true;
+                }
             }
 
-            seccionFilas("Procedimiento", [
+            seccion("Procedimiento", [
                 ["Procedimiento", campos.procedimiento], ["Indicaciones para el procedimiento", campos.indicaciones],
                 ["Materiales usados", campos.materiales], ["Plano de adquisición", campos.plano]
             ]);
-            seccionFilas("Descripción de hallazgos", [["", campos.hallazgos]]);
-            seccionFilas("Conclusión", [["", campos.conclusion]]);
-            y = bloqueResponsablePDF(pdf, y - 6, campos.medico || MEDICO_INFORMES, TOP);
+            seccion("Descripción de hallazgos", [["", campos.hallazgos]]);
+            seccion("Conclusión", [["", campos.conclusion]], { destacar: true });
+            y = bloqueResponsablePDF(pdf, y - 10, medico, TOP);
             y = fotosPDF(pdf, d.imagenes, y + 4, TOP);
 
             const totalPag = pdf.internal.getNumberOfPages();
@@ -12201,6 +12245,7 @@
         let cuentaHospDia = '';         // día que se está registrando (YYYY-MM-DD)
         let guardadasHospLista = [];    // caché de "guardadas" (rango de fechas) para filtrar por paciente/HC sin re-consultar
         let guardadasHospTodas = null;  // todas las guardadas: al buscar por paciente/HC se busca en todas las fechas
+        let guardadasHospFiltroFact = '';   // '' todas · 'si' facturadas · 'no' no facturadas
         let cuentaHospGuardadoFallo = false; // para no repetir el aviso de error de guardado
         let cuentaHospDirty = false;       // hay cambios sin guardar
         let cuentaHospEsNueva = true;      // si es cuenta nueva (para el historial)
@@ -15792,6 +15837,20 @@
 
         // Filtra la lista ya cargada por paciente o historia clínica (sin re-consultar)
         window.filtrarGuardadasHosp = function() { renderGuardadasHosp(); };
+        // Filtro por facturación (se aplica sobre el rango de fechas o la búsqueda actual)
+        window.filtroFactGuardadasHosp = function(v) { guardadasHospFiltroFact = guardadasHospFiltroFact === v ? '' : v; renderGuardadasHosp(); };
+        function pintarFiltroFactHosp(base) {
+            const box = document.getElementById('cta-filtro-fact'); if (!box) return;
+            const nSi = base.filter(it => it.facturada === true).length, nNo = base.filter(it => it.facturada === false).length;
+            const chip = (v, txt, n, icono, activo, inactivo) => {
+                const on = guardadasHospFiltroFact === v;
+                return `<button type="button" onclick="filtroFactGuardadasHosp('${v}')" class="js-ver px-3 py-1 rounded-full text-xs font-semibold border flex items-center gap-1 ${on ? activo : inactivo}"><i class="fa-solid ${icono}"></i> ${txt}${n == null ? '' : ` <span class="${on ? '' : 'opacity-70'}">(${n})</span>`}</button>`;
+            };
+            box.innerHTML = `<span class="fmt-lbl text-gray-700"><i class="fa-solid fa-file-invoice-dollar text-[#154390]"></i> Facturación:</span>`
+                + chip('', 'Todas', null, 'fa-list', 'bg-[#154390] text-white border-[#154390]', 'bg-white text-[#154390] border-blue-200 hover:bg-blue-50')
+                + chip('si', 'Facturadas', nSi, 'fa-circle-check', 'bg-green-600 text-white border-green-500', 'bg-white text-green-700 border-green-200 hover:bg-green-100')
+                + chip('no', 'No facturadas', nNo, 'fa-circle-xmark', 'bg-red-600 text-white border-red-600', 'bg-white text-red-700 border-red-200 hover:bg-red-50');
+        }
 
         // Etiqueta Canino / Felino (badge con color e ícono)
         function etiquetaEspecie(esp) {
@@ -15815,15 +15874,25 @@
             let items = q ? (guardadasHospTodas || []) : (guardadasHospLista || []);
             const sinT = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
             if (q) items = items.filter(it => sinT(it.paciente).includes(sinT(q)) || String(it.historia || '').toLowerCase().includes(q) || sinT(it.propietario).includes(sinT(q)));
+            pintarFiltroFactHosp(items);
+            const ff = guardadasHospFiltroFact;
+            if (ff) {
+                items = items.filter(it => it.facturada === (ff === 'si'));
+                // De la más reciente a la más antigua (por fecha de egreso)
+                const fe = it => String(it.fechaEgreso || '').trim().slice(0, 10);
+                items = items.slice().sort((a, b) => fe(b).localeCompare(fe(a)) || String(b.actualizado || '').localeCompare(String(a.actualizado || '')));
+            }
+            const txtFact = ff === 'si' ? 'facturadas' : ff === 'no' ? 'no facturadas' : '';
             if (!items.length) {
                 cont.innerHTML = q
-                    ? '<div class="text-center py-6 text-gray-400 italic text-sm">Ninguna cuenta guardada con “' + q.replace(/</g, '&lt;') + '” (se buscó en todas las fechas).</div>'
-                    : '<div class="text-center py-6 text-gray-400 italic text-sm">No hay cuentas con fecha de egreso en ese rango.</div>';
+                    ? '<div class="text-center py-6 text-gray-400 italic text-sm">Ninguna cuenta guardada' + (txtFact ? ' ' + txtFact : '') + ' con “' + q.replace(/</g, '&lt;') + '” (se buscó en todas las fechas).</div>'
+                    : '<div class="text-center py-6 text-gray-400 italic text-sm">' + (txtFact ? 'No hay cuentas ' + txtFact + ' en ese rango.' : 'No hay cuentas con fecha de egreso en ese rango.') + '</div>';
                 return;
             }
             const puedeBorrar = permisosActuales['cuentas_hosp_borrar'] === true;
             const fdmy = f => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(f || '')); return m ? `${m[3]}/${m[2]}/${m[1]}` : (f || ''); };
-            cont.innerHTML = q ? `<p class="text-xs text-gray-500 mb-2"><i class="fa-solid fa-magnifying-glass"></i> ${items.length} resultado${items.length === 1 ? '' : 's'} buscando en <b>todas las fechas</b>.</p>` : '';
+            cont.innerHTML = q ? `<p class="text-xs text-gray-500 mb-2"><i class="fa-solid fa-magnifying-glass"></i> ${items.length} resultado${items.length === 1 ? '' : 's'} buscando en <b>todas las fechas</b>.</p>`
+                : txtFact ? `<p class="text-xs text-gray-500 mb-2"><i class="fa-solid fa-arrow-down-wide-short"></i> ${items.length} cuenta${items.length === 1 ? '' : 's'} ${txtFact}, de la más reciente a la más antigua.</p>` : '';
             items.forEach(it => {
                 const row = document.createElement('div');
                 row.className = "flex items-center justify-between gap-2 p-3 rounded-lg border border-gray-200 hover:bg-gray-50";
@@ -16029,7 +16098,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-11-30.1';
+        const APP_VERSION = '2026-12-06.2';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -23219,8 +23288,8 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                                     <td class="px-3 py-2 font-bold text-gray-800 whitespace-nowrap"><i class="fa-solid fa-user text-[#154390] text-xs"></i> ${turnoEsc(it.auxiliar || '—')}</td>
                                     <td class="px-3 py-2 text-gray-600 whitespace-nowrap">${turnoEsc(it.recibe || '—')}</td>
                                     <td class="px-3 py-2 text-center"><span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${completa ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${completa ? '✓ Completa' : resp + '/' + total}</span></td>
-                                    <td class="px-3 py-2 text-center font-bold ${it.no ? 'text-red-600' : 'text-gray-300'}">${it.no || 0}</td>
-                                    <td class="px-3 py-2 text-center text-xs ${it.fotosN ? 'text-[#154390] font-semibold' : 'text-gray-300'}"><i class="fa-solid fa-camera"></i> ${it.fotosN || 0}</td>
+                                    <td class="px-3 py-2 text-center font-bold ${it.no ? 'text-red-600' : 'text-gray-300'}">${it.no ? `<button type="button" onclick="turnoAbrir('${it.id}', 'no')" title="Ver los «No» de esta entrega" class="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 hover:bg-red-100 text-red-600 font-bold">${it.no} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:9px"></i></button>` : 0}</td>
+                                    <td class="px-3 py-2 text-center text-xs ${it.fotosN ? 'text-[#154390] font-semibold' : 'text-gray-300'}">${it.fotosN ? `<button type="button" onclick="turnoAbrir('${it.id}', 'fotos')" title="Ver las fotos de esta entrega" class="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 hover:bg-blue-100 text-[#154390] font-semibold whitespace-nowrap"><i class="fa-solid fa-camera"></i> ${it.fotosN} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:9px"></i></button>` : '<i class="fa-solid fa-camera"></i> 0'}</td>
                                     <td class="px-3 py-2"><div class="flex gap-1.5 justify-end">
                                         <button onclick="turnoAbrir('${it.id}')" class="px-3 py-1 text-xs font-semibold bg-blue-50 text-[#154390] hover:bg-blue-100 rounded-lg border border-blue-200"><i class="fa-solid fa-pen-to-square"></i> ${editable ? 'Abrir' : 'Ver'}</button>
                                         <button onclick="turnoDescargarPDF('${it.id}')" title="PDF (opcional)" class="px-2.5 py-1 text-xs font-semibold bg-red-50 text-red-600 hover:bg-red-100 rounded-lg border border-red-200"><i class="fa-solid fa-file-pdf"></i></button>
@@ -23278,8 +23347,8 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                             <p class="text-xs text-gray-500">${it.fecha ? fechaLegibleHosp(it.fecha) : ''}${it.recibe ? ' · Recibe: ' + turnoEsc(it.recibe) : ''}</p>
                             <div class="flex flex-wrap gap-1 mt-1 text-[11px] font-semibold">
                                 <span class="px-2 py-0.5 rounded-full ${completa ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">${completa ? '✓ Completa' : 'Faltan ' + ((it.total || TURNO_ITEMS.length) - (it.respondidas || 0))}</span>
-                                ${it.no ? `<span class="px-2 py-0.5 rounded-full bg-red-100 text-red-700">${it.no} No</span>` : ''}
-                                ${it.fotosN ? `<span class="px-2 py-0.5 rounded-full bg-blue-100 text-[#154390]"><i class="fa-solid fa-camera"></i> ${it.fotosN}</span>` : ''}
+                                ${it.no ? `<button type="button" onclick="turnoAbrir('${it.id}', 'no')" title="Ver los «No» de esta entrega" class="px-2 py-0.5 rounded-full bg-red-100 text-red-700 hover:bg-red-200">${it.no} No <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:9px"></i></button>` : ''}
+                                ${it.fotosN ? `<button type="button" onclick="turnoAbrir('${it.id}', 'fotos')" title="Ver las fotos de esta entrega" class="px-2 py-0.5 rounded-full bg-blue-100 text-[#154390] hover:bg-blue-200"><i class="fa-solid fa-camera"></i> ${it.fotosN} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:9px"></i></button>` : ''}
                             </div>
                         </div>
                         <div class="flex gap-2 shrink-0">
@@ -23295,7 +23364,27 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
             }
         };
 
-        window.turnoAbrir = async function(id) {
+        // Lleva a los «No» (los resalta) o a la evidencia fotográfica de la entrega abierta
+        function turnoIrA(ir) {
+            if (ir === 'no') {
+                const filas = [...document.querySelectorAll('.tur-fila')].filter(f => f.querySelector('input[type="radio"][value="No"]:checked'));
+                if (!filas.length) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+                filas[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+                filas.forEach(f => { f.classList.add('bg-red-50'); f.style.boxShadow = 'inset 3px 0 0 #dc2626'; });
+                setTimeout(() => filas.forEach(f => { f.classList.remove('bg-red-50'); f.style.boxShadow = ''; }), 3500);
+                showToast(filas.length === 1 ? 'Esta es la tarea marcada con «No».' : `Resaltadas las ${filas.length} tareas marcadas con «No».`);
+            } else if (ir === 'fotos') {
+                const sec = (document.getElementById('tur-fotos') || {}).closest ? document.getElementById('tur-fotos').closest('section') : null;
+                if (!sec) return;
+                const barra = document.getElementById('tur-barra'), fija = barra ? barra.closest('section') : null;
+                const margen = (fija ? fija.getBoundingClientRect().height : 70) + 16;   // que no quede tapada por la barra fija de avance
+                window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - margen, behavior: 'smooth' });
+                sec.style.boxShadow = '0 0 0 3px rgba(21,67,144,.35)';
+                setTimeout(() => { sec.style.boxShadow = ''; }, 2500);
+            }
+        }
+
+        window.turnoAbrir = async function(id, ir) {
             try {
                 if (turnoPendiente) await turnoGuardar();
                 const snap = await getDoc(doc(db, TURNO_COL, id));
@@ -23315,8 +23404,8 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                 turnoCerrarSeguimiento();
                 turnoMostrarForm();
                 turnoEstado('');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                showToast('Lista cargada.');
+                if (ir) setTimeout(() => turnoIrA(ir), 250);
+                else { window.scrollTo({ top: 0, behavior: 'smooth' }); showToast('Lista cargada.'); }
             } catch (e) { showToast('No se pudo abrir la lista.', true); console.error(e); }
         };
 
