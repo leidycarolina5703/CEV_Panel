@@ -9948,7 +9948,7 @@
             ]},
             { id: 'monitorizacion', titulo: '12. Monitorización anestésica intraoperatoria', icono: 'fa-heart-pulse', campos: [
                 { id: 'monitorizacion', label: 'Registro de parámetros', tipo: 'tabla', filas: 5, cols: [
-                    { id: 'hora', label: 'Hora', min: 80, hora: true }, { id: 'fc', label: 'FC', min: 55 }, { id: 'fr', label: 'FR', min: 55 }, { id: 'spo2', label: 'SpO₂', min: 55 },
+                    { id: 'hora', label: 'Hora', min: 80, hora: true, paso: 5 }, { id: 'fc', label: 'FC', min: 55 }, { id: 'fr', label: 'FR', min: 55 }, { id: 'spo2', label: 'SpO₂', min: 55 },
                     { id: 'etco2', label: 'ETCO₂', min: 55 }, { id: 'pas', label: 'PAS&', min: 55 }, { id: 'temp', label: 'T°', min: 55 } ] }
             ]},
             { id: 'fluidos', titulo: '13. Fluidoterapia, CRI y hemoderivados', icono: 'fa-prescription-bottle-medical', campos: [
@@ -10729,12 +10729,72 @@
             if (!c || !t) return;
             t.querySelector('tbody').innerHTML = endoTablaFilasHTML(c, filas);
         }
+        // ---- Hora sugerida: en tablas con columna de hora con "paso" (p. ej. Monitorización, cada 5 min),
+        // cada fila nueva propone la hora de la fila anterior + el paso. Siempre se puede editar.
+        function endoLeerHora(v) {
+            const m = /^\s*(\d{1,2})\s*[:.hH]?\s*(\d{2})\s*(a\.?\s*m\.?|p\.?\s*m\.?)?\s*$/i.exec(String(v || ''));
+            if (!m) return null;
+            let h = +m[1]; const mi = +m[2];
+            if (m[3]) { const pm = /^p/i.test(m[3]); if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12; }
+            if (h > 23 || mi > 59) return null;
+            return h * 60 + mi;
+        }
+        const endoFmtHora = min => { const t = ((min % 1440) + 1440) % 1440; return String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+        function endoColPaso(c) { return c && !c.fijas ? c.cols.find(col => col.hora && col.paso) : null; }
+        // Hora sugerida para la fila "tr": la última fila anterior con hora + el paso por cada fila de distancia
+        function endoHoraSugerida(tr, col) {
+            let k = 0, ant = tr.previousElementSibling;
+            while (ant) {
+                k++;
+                const inp = ant.querySelector(`input[data-col="${col.id}"]`);
+                const min = inp ? endoLeerHora(inp.value) : null;
+                if (min != null) return endoFmtHora(min + col.paso * k);
+                ant = ant.previousElementSibling;
+            }
+            return null;
+        }
+        function endoSugerirHora(tr, col, seleccionar) {
+            const inp = tr && tr.querySelector(`input[data-col="${col.id}"]`);
+            if (!inp || inp.value.trim() || inp.readOnly || inp.disabled) return false;   // en modo solo lectura no se toca nada
+            const h = endoHoraSugerida(tr, col);
+            if (!h) return false;
+            inp.value = h; inp.dataset.auto = h;
+            if (seleccionar) { try { inp.select(); } catch (e) {} }
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            return true;
+        }
+        document.addEventListener('focusin', e => {
+            const inp = e.target; if (!inp || !inp.matches || !inp.matches('tr[data-fila] input[data-col]')) return;
+            const t = inp.closest('table'), col = endoColPaso(t && ENDO_TABLAS[t.id]);
+            if (col && inp.dataset.col === col.id) endoSugerirHora(inp.closest('tr'), col, true);
+        });
+        document.addEventListener('input', e => {
+            const inp = e.target; if (!inp || !inp.matches || !inp.matches('tr[data-fila] input[data-col]')) return;
+            const t = inp.closest('table'), col = endoColPaso(t && ENDO_TABLAS[t.id]);
+            if (!col) return;
+            if (inp.dataset.col === col.id) { if (inp.value !== inp.dataset.auto) delete inp.dataset.auto; return; }   // la editó a mano
+            if (inp.value.trim()) endoSugerirHora(inp.closest('tr'), col, false);
+        });
+        // Si se sale de una fila que solo tiene la hora sugerida (sin ningún otro dato), la hora se quita para no guardar filas vacías
+        document.addEventListener('focusout', e => {
+            const inp = e.target; if (!inp || !inp.matches || !inp.matches('tr[data-fila] input[data-col]')) return;
+            const tr = inp.closest('tr'), t = inp.closest('table'), col = endoColPaso(t && ENDO_TABLAS[t.id]);
+            if (!col) return;
+            setTimeout(() => {
+                if (tr.contains(document.activeElement)) return;
+                const h = tr.querySelector(`input[data-col="${col.id}"]`);
+                if (!h || !h.dataset.auto || h.value !== h.dataset.auto) return;
+                const otros = [...tr.querySelectorAll('input[data-col]')].some(x => x !== h && x.value.trim());
+                if (!otros) { h.value = ''; delete h.dataset.auto; h.dispatchEvent(new Event('input', { bubbles: true })); }
+            }, 0);
+        });
+
         window.endoAgregarFila = function(dom) {
             const c = ENDO_TABLAS[dom], t = document.getElementById(dom);
             if (!c || !t) return;
             const tb = t.querySelector('tbody');
             tb.insertAdjacentHTML('beforeend', endoTablaFilaHTML(c, tb.children.length, {}));
-            const inp = tb.lastElementChild.querySelector('input'); if (inp) inp.focus();
+            const inp = tb.lastElementChild.querySelector('input'); if (inp) inp.focus();   // si es la hora, el foco ya propone la sugerida
         };
         // Las filas no se eliminan: el botón borra lo escrito en la fila, y si tiene datos pregunta antes (para evitar accidentes)
         window.endoBorrarFila = async function(btn) {
@@ -16098,7 +16158,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-06.2';
+        const APP_VERSION = '2026-12-06.3';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
