@@ -11340,29 +11340,68 @@
             endoPintarOpciones(document.getElementById(r.ids.secc));
             endoDependientes(document.getElementById(r.ids.secc));
             if (r.pref === 'rq-' && window.rqSincronizarResponsables) rqSincronizarResponsables();
-            if (r.pref === 'rq-') rqPintarFaltantes();
+            setTimeout(pintarFaltantesVisibles, 0);
         }
 
-        // Registro quirúrgico: letrero al final de «1. Identificación del paciente» con los datos que faltan por llenar
-        function rqPintarFaltantes() {
-            const pac = document.getElementById('rq-paciente'); if (!pac || !ENDO_REG.regqx) return;
-            const sec = pac.closest('section'); if (!sec) return;
-            let box = document.getElementById('rq-ident-faltan');
-            if (!box) {
-                sec.insertAdjacentHTML('beforeend', '<div id="rq-ident-faltan" class="hidden mt-4 flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2 text-sm"></div>');
-                box = document.getElementById('rq-ident-faltan');
+        // Letrero «Faltan por llenar» en los datos del paciente de TODOS los formatos clínicos.
+        // Cada formato indica qué casillas son datos del paciente; el letrero va al final de esa sección,
+        // se actualiza mientras se escribe y desaparece cuando todo está completo. Solo avisa: no impide guardar.
+        const FALTAN_NOMBRES = { paciente: 'Paciente', nombre: 'Paciente', historia: 'Historia clínica', hc: 'Historia clínica', fecha: 'Fecha', propietario: 'Propietario',
+            especie: 'Especie', raza: 'Raza', edad: 'Edad', sexo: 'Sexo', peso: 'Peso' };
+        const FALTAN_ENDO = {   // prefijo del formato → casillas de datos del paciente
+            'e-': ['paciente', 'historia', 'fecha', 'especie', 'raza', 'edad'],
+            'ea-': ['paciente', 'historia', 'fecha', 'especie', 'raza', 'edad'],
+            'tac-': ['paciente', 'fecha', 'propietario', 'especie', 'raza', 'edad', 'sexo', 'peso'],
+            'rino-': ['paciente', 'historia', 'fecha', 'propietario', 'especie', 'raza', 'edad', 'sexo', 'peso'],
+            'rmag-': ['paciente', 'historia', 'fecha', 'especie', 'raza', 'edad', 'sexo'],
+            'rq-': ['paciente', 'historia', 'fecha', 'propietario', 'especie', 'raza', 'sexo', 'edad', 'peso'],
+            'rx-': ['paciente', 'historia', 'propietario', 'especie', 'raza', 'sexo', 'edad', 'peso'],
+            'ltb-': ['paciente', 'historia', 'fecha', 'especie', 'raza', 'sexo', 'edad', 'peso'],
+            'eco-': ['paciente', 'historia', 'fecha', 'propietario', 'especie', 'raza', 'sexo', 'edad'],
+            'usm-': ['paciente', 'historia', 'fecha', 'especie', 'raza', 'edad', 'sexo']
+        };
+        const FALTAN_OTROS = [   // formatos con pantalla propia: [id de la casilla, nombre]
+            ['o-paciente', 'o-hc', 'o-fecha', 'o-propietario', 'o-especie', 'o-raza', 'o-edad', 'o-sexo', 'o-peso'],
+            ['n-nombre', 'n-hc', 'n-fecha', 'n-especie', 'n-raza', 'n-edad', 'n-sexo'],
+            ['c-nombre', 'c-hc', 'c-fecha', 'c-propietario', 'c-especie', 'c-raza', 'c-sexo', 'c-edad']
+        ];
+        function faltanListas() {
+            const out = Object.entries(FALTAN_ENDO).map(([p, ids]) => ids.map(id => [p + id, FALTAN_NOMBRES[id]]));
+            FALTAN_OTROS.forEach(ids => out.push(ids.map(dom => [dom, FALTAN_NOMBRES[dom.replace(/^[a-z]+-/, '')]])));
+            return out;
+        }
+        function pintarFaltantes(campos) {
+            const ancla = campos.map(c => document.getElementById(c[0])).find(Boolean);
+            if (!ancla) return;
+            const sec = ancla.closest('section'); if (!sec) return;
+            const idBox = campos[0][0] + '-faltan';
+            let box = document.getElementById(idBox);
+            if (!box || !sec.contains(box)) {
+                if (box) box.remove();
+                sec.insertAdjacentHTML('beforeend', `<div id="${idBox}" class="hidden mt-4 flex items-start gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3 py-2 text-sm"></div>`);
+                box = document.getElementById(idBox);
             }
-            const ident = ENDO_REG.regqx.secciones.find(x => x.id === 'ident');
-            const faltan = ident.campos.filter(c => !String(document.getElementById('rq-' + c.id)?.value || '').trim()).map(c => c.label);
+            const faltan = campos.filter(([dom]) => { const el = document.getElementById(dom); return el && !String(el.value || '').trim(); }).map(c => c[1]);
             if (!faltan.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
             const lista = faltan.length === 1 ? faltan[0] : faltan.slice(0, -1).join(', ') + ' y ' + faltan[faltan.length - 1];
-            box.innerHTML = `<i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span><b>${faltan.length === 1 ? 'Falta llenar' : 'Faltan por llenar'}:</b> ${lista}.</span>`;
+            const html = `<i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span><b>${faltan.length === 1 ? 'Falta llenar' : 'Faltan por llenar'}:</b> ${lista}.</span>`;
+            if (box.innerHTML !== html) box.innerHTML = html;
             box.classList.remove('hidden');
         }
+        // Solo se revisa el formato que está en pantalla
+        function pintarFaltantesVisibles() {
+            const sel = document.getElementById('formatos-screen');
+            if (!sel || sel.classList.contains('hidden')) return;
+            faltanListas().forEach(campos => {
+                const el = document.getElementById(campos[0][0]);
+                if (el && el.offsetParent !== null) pintarFaltantes(campos);
+            });
+        }
         ['input', 'change', 'click'].forEach(ev => document.addEventListener(ev, e => {
-            const t = e.target;
-            if (t && t.closest && t.closest('section') && t.closest('section').contains(document.getElementById('rq-paciente'))) setTimeout(rqPintarFaltantes, 0);
+            if (e.target && e.target.closest && e.target.closest('#formatos-screen')) setTimeout(pintarFaltantesVisibles, 0);
         }));
+        // también cuando el formulario se llena solo (abrir un guardado, recuperar un borrador)
+        setInterval(pintarFaltantesVisibles, 1500);
 
         function endoRenderImgs(r) {
             const cont = document.getElementById(r.ids.imgs);
@@ -11441,7 +11480,7 @@
             if (sEl) sEl.value = r.firmaDef || MEDICO_INFORMES;
             endoValoresDefecto(r);
             endoRenderImgs(r);
-            if (r.pref === 'rq-') rqPintarFaltantes();
+            setTimeout(pintarFaltantesVisibles, 0);
             document.getElementById(r.ids.lista).classList.add('hidden');
             showToast("Reporte nuevo listo.");
         }
@@ -16531,7 +16570,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-08.5';
+        const APP_VERSION = '2026-12-08.6';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
