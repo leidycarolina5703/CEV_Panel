@@ -10850,16 +10850,16 @@
                 { id: 'equipo', label: 'Equipo y técnica', tipo: 'area', rows: 2, def: 'Se realiza ultrasonido abdominal con equipo Mindray DC-N3 Vet, con transductor microconvex.' }
             ]},
             { id: 'organos', titulo: 'Hallazgos por órgano', icono: 'fa-magnifying-glass', campos: [
-                { id: 'vejiga', label: 'Vejiga', tipo: 'area', rows: 2 },
-                { id: 'rinon_izq', label: 'Riñón izquierdo', tipo: 'area', rows: 2 },
-                { id: 'rinon_der', label: 'Riñón derecho', tipo: 'area', rows: 2 },
-                { id: 'bazo', label: 'Bazo', tipo: 'area', rows: 2 },
-                { id: 'higado', label: 'Hígado', tipo: 'area', rows: 2 },
-                { id: 'vesicula', label: 'Vesícula biliar', tipo: 'area', rows: 2 },
-                { id: 'estomago', label: 'Estómago', tipo: 'area', rows: 2 },
-                { id: 'intestino', label: 'Intestino delgado', tipo: 'area', rows: 2 },
-                { id: 'colon', label: 'Colon', tipo: 'area', rows: 2 },
-                { id: 'linfonodos', label: 'Linfonodos', tipo: 'area', rows: 2 }
+                { id: 'vejiga', label: 'Vejiga', tipo: 'area', rows: 2, def: 'Contenido anecogénico con distensión leve, se observan paredes lisas de grosor normal.' },
+                { id: 'rinon_izq', label: 'Riñón izquierdo', tipo: 'area', rows: 3, def: 'Ubicación y forma normal, bordes bien definidos, longitud: 3.7 cm. Ecotextura y ecogenicidad normal, con diferenciación de corteza y medula; relación corteza/medula 1:1, pelvis renal sin dilatación y sin presencia de cálculos y/o mineralizaciones.' },
+                { id: 'rinon_der', label: 'Riñón derecho', tipo: 'area', rows: 3, def: 'Ubicación y forma normal, bordes bien definidos, longitud: 3.7 cm. Ecotextura y ecogenicidad normal, con diferenciación de corteza y medula; relación corteza/medula 1:1, pelvis renal sin dilatación y sin presencia de cálculos y/o mineralizaciones.' },
+                { id: 'bazo', label: 'Bazo', tipo: 'area', rows: 3, def: 'Bordes lisos y bien definidos, capsula hiperecogénica, parénquima con ecotextura y ecogenicidad homogénea. Tamaño normal de 0,7 cm. Vasculatura sin alteraciones. No presenta lesiones focales o difusas.' },
+                { id: 'higado', label: 'Hígado', tipo: 'area', rows: 3, def: 'Forma conservada, tamaño no excede los limites anatómicos, bordes regulares, ecotextura normal, ecogenicidad homogénea, vascularización sin cambios. No presenta lesiones focales ni difusas.' },
+                { id: 'vesicula', label: 'Vesícula biliar', tipo: 'area', rows: 3, def: 'Contenido anecogénico con un volumen normal, pared con bordes regulares, sin evidencia de estructuras en su interior. Vías biliares sin dilatación.' },
+                { id: 'estomago', label: 'Estómago', tipo: 'area', rows: 3, def: 'Pared con grosor adecuado, estratificación normal, contenido alimenticio/gaseoso/liquido/ mixto, motilidad normal.' },
+                { id: 'intestino', label: 'Intestino delgado', tipo: 'area', rows: 3, def: 'Pared con grosor normal, estratificación normal, motilidad sin alteraciones, contenido alimenticio/gaseoso/liquido/ mixto.' },
+                { id: 'colon', label: 'Colon', tipo: 'area', rows: 2, def: 'Pared con grosor normal, se evidencia contenido heterogéneo en moderada cantidad.' },
+                { id: 'linfonodos', label: 'Linfonodos', tipo: 'area', rows: 2, def: 'Sin cambios en tamaño y ecogenicidad.' }
             ]},
             { id: 'conclusiones_sec', titulo: 'Conclusiones del estudio ecográfico', icono: 'fa-file-signature', campos: [
                 { id: 'conclusiones', label: 'Conclusiones', tipo: 'area', rows: 4 }
@@ -16570,7 +16570,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-08.6';
+        const APP_VERSION = '2026-12-09.1';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
