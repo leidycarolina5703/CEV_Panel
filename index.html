@@ -4259,7 +4259,8 @@
                 }
                 const persistenceType = rememberMe ? browserLocalPersistence : browserSessionPersistence;
                 await setPersistence(auth, persistenceType);
-                await signInWithEmailAndPassword(auth, email, password);
+                const credIngreso = await signInWithEmailAndPassword(auth, email, password);
+                actualizarClaveAlIngresar(credIngreso.user.uid, password);   // mantiene al día «Datos de acceso» (no detiene el ingreso)
             } catch (error) {
                 errorBox.classList.remove('hidden');
                 document.getElementById('login-error-text').innerText = "Correo o contraseña incorrectos.";
@@ -5715,8 +5716,9 @@
         };
 
         // ===== Ficha «Datos de acceso» dentro de cada usuario (mismo estilo del correo de acceso) =====
-        // La contraseña sale de la colección «claves_acceso» (solo la administradora puede leerla).
-        // Se guarda al crear el usuario, al enviar el acceso con la contraseña escrita o con «Registrar».
+        // La contraseña sale de la colección «claves_acceso» (solo la administradora puede ver la de todos).
+        // Se guarda al crear el usuario, al enviar el acceso con la contraseña escrita, con «Registrar»
+        // y cada vez que la persona inicia sesión con una contraseña distinta a la guardada.
         const CLAVES_ACCESO = {};
         let clavesAccesoEstado = 'sin-cargar';   // 'ok' | 'error' | 'sin-permiso'
         async function cargarClavesAcceso() {
@@ -5735,6 +5737,20 @@
                 return true;
             } catch (e) { console.warn("No se pudo guardar la contraseña (¿falta la regla de Firestore?):", e); return false; }
         }
+        // Al iniciar sesión, cada persona deja guardada su contraseña actual (solo escribe si cambió).
+        async function actualizarClaveAlIngresar(uid, clave) {
+            if (!uid || !clave) return;
+            try {
+                const ref = doc(db, "claves_acceso", uid);
+                const snap = await getDoc(ref);
+                const d = snap.exists() ? snap.data() : null;
+                if (d && d.clave === clave) {
+                    if (d.enlaceEnviado) await setDoc(ref, { enlaceEnviado: deleteField() }, { merge: true });   // no la cambió: se quita el aviso
+                    return;
+                }
+                await guardarClaveAcceso(uid, clave);
+            } catch (e) { console.warn("No se pudo actualizar la contraseña guardada al ingresar:", e); }
+        }
         function marcarEnlaceClave(uid) {
             if (!uid) return;
             const f = new Date().toISOString();
@@ -5751,8 +5767,8 @@
             const btnReg = (txt) => `<button type="button" onclick="event.stopPropagation(); registrarClaveAcceso('${u.uid}')" style="flex-shrink:0;font-size:12px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid #bfdbfe;background:#eff6ff;color:#154390;cursor:pointer;"><i class="fa-solid fa-pen-to-square"></i> ${txt}</button>`;
             if (!c || !c.clave) return `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">${gris('No registrada.')}${btnReg('Registrar')}</div>`;
             const aviso = (c.enlaceEnviado && (!c.actualizado || c.enlaceEnviado > c.actualizado))
-                ? `<div style="font-size:11px;color:#b45309;margin-top:2px;"><i class="fa-solid fa-triangle-exclamation"></i> El ${fechaCorta(c.enlaceEnviado)} se envió un enlace para cambiarla: puede que ya no sea esta.</div>`
-                : (c.actualizado ? `<div style="font-size:11px;color:#9ca3af;margin-top:2px;">Guardada el ${fechaCorta(c.actualizado)}. Si la persona la cambia por su cuenta, esta deja de servir.</div>` : '');
+                ? `<div style="font-size:11px;color:#b45309;margin-top:2px;"><i class="fa-solid fa-triangle-exclamation"></i> El ${fechaCorta(c.enlaceEnviado)} se envió un enlace para cambiarla. Si la cambió, aquí se actualiza cuando vuelva a iniciar sesión.</div>`
+                : (c.actualizado ? `<div style="font-size:11px;color:#9ca3af;margin-top:2px;">Actualizada el ${fechaCorta(c.actualizado)}. Si la persona la cambia, se actualiza sola cuando vuelve a iniciar sesión.</div>` : '');
             return `<div style="min-width:0;flex:1;">
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <span data-clave="${e(c.clave)}" data-oculta="1" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;font-size:14px;color:#111827;word-break:break-all;letter-spacing:.05em;">••••••••</span>
@@ -16746,7 +16762,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-12.3';
+        const APP_VERSION = '2026-12-12.4';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
