@@ -2546,10 +2546,6 @@
                 <div class="sm:col-span-2"><label class="fmt-lbl">Correo del propietario <span id="cta-correo-oblig" class="hidden text-red-500">*</span><span id="cta-correo-opc" class="hidden normal-case font-normal text-gray-400">(opcional en esta cuenta)</span></label><input type="email" id="cta-correo" oninput="validarDatosCuentaHosp()" placeholder="correo@ejemplo.com" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" class="fmt-in"><p id="cta-correo-estado" class="text-[11px] mt-1"></p></div>
             </div>
             <div id="cta-aviso-duplicado" class="hidden mt-3 bg-orange-50 border border-orange-300 text-orange-800 rounded-lg px-3 py-2 text-sm"></div>
-            <div id="cta-ident-bloqueo" class="hidden mt-3 bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3 py-2 text-xs flex flex-wrap items-center gap-2">
-                <span class="flex-1 min-w-[220px]"><i class="fa-solid fa-lock text-slate-500"></i> <b>Paciente e historia clínica bloqueados</b> en esta cuenta para que no se escriban encima los datos de otro paciente. Para otro paciente usa <b>«Nueva»</b>.</span>
-                <button type="button" id="cta-ident-desbloq" onclick="desbloquearIdentHosp()" class="hidden px-2.5 py-1 font-semibold bg-white border border-slate-300 rounded-lg hover:bg-slate-100"><i class="fa-solid fa-pen"></i> Corregir (administrador)</button>
-            </div>
             <!-- Nota importante (solo Hospitalización) -->
             <div id="cta-nota-ingreso" class="mt-3 bg-amber-50 border border-amber-300 text-amber-800 rounded-lg px-3 py-2 text-sm flex items-start gap-2">
                 <i class="fa-solid fa-bell mt-0.5 shrink-0"></i>
@@ -12858,38 +12854,15 @@
         // termina tarde (señal lenta) solo actualiza la pantalla si sigue siendo la misma cuenta; así un
         // guardado viejo no "adopta" la cuenta siguiente (lo que podía duplicar o mezclar pacientes).
         let cuentaHospSesion = 0;
-        // Paciente e HC de una cuenta ya guardada: no se pueden reemplazar por los de otro paciente
-        let cuentaHospIdent = null;        // { paciente, historia } con que se abrió la cuenta
-        let cuentaHospIdentLibre = false;  // el administrador habilitó la corrección
+        // Paciente e HC: se pueden modificar libremente en cualquier cuenta (se retiró el bloqueo).
+        // Se conservan estas variables y funciones vacías para no romper las llamadas existentes.
+        let cuentaHospIdent = null;
+        let cuentaHospIdentLibre = false;
         const normNombreHosp = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
         function aplicarBloqueoIdentHosp() {
-            const inP = document.getElementById('cta-paciente'), inH = document.getElementById('cta-historia');
-            const caja = document.getElementById('cta-ident-bloqueo'), btn = document.getElementById('cta-ident-desbloq');
-            const activo = !!(cuentaHospId && cuentaHospIdent && !cuentaHospIdentLibre);
-            const bP = activo && !!normNombreHosp(cuentaHospIdent.paciente);
-            const bH = activo && !!String(cuentaHospIdent.historia || '').trim();
-            [[inP, bP], [inH, bH]].forEach(([el, b]) => { if (!el) return; el.readOnly = b; el.classList.toggle('cursor-not-allowed', b); el.style.backgroundColor = b ? '#e9edf3' : ''; el.style.color = b ? '#475569' : ''; el.title = b ? 'Bloqueado: para otro paciente usa «Nueva»' : ''; });
-            if (caja) caja.classList.toggle('hidden', !(bP || bH));
-            if (btn) btn.classList.toggle('hidden', !esAdmin);
+            ['cta-paciente', 'cta-historia'].forEach(id => { const el = document.getElementById(id); if (!el) return; el.readOnly = false; el.classList.remove('cursor-not-allowed'); el.style.backgroundColor = ''; el.style.color = ''; el.title = ''; });
         }
-        // Antes de guardar: si alguien cambió el paciente o la HC de una cuenta ya guardada, se devuelven los originales
-        function protegerIdentHosp(data) {
-            if (!cuentaHospId || !cuentaHospIdent || cuentaHospIdentLibre) return true;
-            let ok = true;
-            const pOrig = cuentaHospIdent.paciente || '', hOrig = String(cuentaHospIdent.historia || '').trim();
-            if (normNombreHosp(pOrig) && normNombreHosp(data.paciente) !== normNombreHosp(pOrig)) { data.paciente = pOrig; document.getElementById('cta-paciente').value = pOrig; ok = false; }
-            if (hOrig && String(data.historia || '').trim() !== hOrig) { data.historia = hOrig; document.getElementById('cta-historia').value = hOrig; ok = false; }
-            if (!ok) showToast('No se puede cambiar el paciente ni la HC de una cuenta guardada. Para otro paciente usa «Nueva».', true);
-            return ok;
-        }
-        window.desbloquearIdentHosp = function() {
-            if (!esAdmin) { showToast("Solo el administrador puede corregir el paciente o la HC.", true); return; }
-            if (!confirm("¿Habilitar la corrección del nombre del paciente y la historia clínica de esta cuenta?\n\nÚsalo solo para corregir errores de esta misma mascota, nunca para registrar a otro paciente.")) return;
-            cuentaHospIdentLibre = true;
-            bitacoraHosp('Habilitó corregir paciente/HC', { id: cuentaHospId, paciente: (cuentaHospIdent || {}).paciente, historia: (cuentaHospIdent || {}).historia });
-            aplicarBloqueoIdentHosp();
-            document.getElementById('cta-paciente').focus();
-        };
+        function protegerIdentHosp(data) { return true; }
         // HC ya confirmada como "otra hospitalización" aunque exista una cuenta en curso con la misma HC
         let cuentaHospDupOk = null;
         let cuentaHospDupAvisada = null;
@@ -16762,7 +16735,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-12.4';
+        const APP_VERSION = '2026-12-15.2';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -19061,6 +19034,7 @@
                 if (hasta) items = items.filter(it => fechaDe(it) <= hasta);
 
                 if (items.length === 0) {
+                    labGuardadasBase = [];
                     cont.innerHTML = '<div class="text-center py-6 text-gray-400 italic text-sm">No hay cuentas para ese rango de fechas.</div>';
                     return;
                 }
@@ -19069,6 +19043,46 @@
                 // hospitalizados o en ambulatorio: se reconocen por la historia clínica y la fecha.
                 try { await marcarLabDeHospital(items, fechaDe); } catch (e) { console.error(e); }
 
+                labGuardadasBase = items;
+                renderCuentasGuardadasLab();
+            } catch (e) {
+                cont.innerHTML = '<div class="text-center py-4 text-red-500 text-sm">Error al cargar. Revisa las reglas de Firestore.</div>';
+                console.error(e);
+            }
+        };
+
+        // Filtro por envío (Todas / Enviadas / No enviadas) sobre el rango de fechas ya consultado, sin volver a leer
+        let labGuardadasBase = [];
+        let labFiltroEnvio = '';   // '' todas · 'si' enviadas · 'no' no enviadas
+        window.filtroEnvioLab = function(v) { labFiltroEnvio = labFiltroEnvio === v ? '' : v; renderCuentasGuardadasLab(); };
+        function chipsEnvioLabHTML(base) {
+            const nSi = base.filter(it => it.enviado === true).length, nNo = base.length - nSi;
+            const chip = (v, txt, n, icono, activo, inactivo) => {
+                const on = labFiltroEnvio === v;
+                return `<button type="button" onclick="filtroEnvioLab('${v}')" class="px-3 py-1 rounded-full text-xs font-semibold border flex items-center gap-1 ${on ? activo : inactivo}"><i class="fa-solid ${icono}"></i> ${txt}${n == null ? '' : ` <span class="${on ? '' : 'opacity-70'}">(${n})</span>`}</button>`;
+            };
+            return `<div class="flex flex-wrap items-center gap-2 mb-2">
+                <span class="fmt-lbl text-gray-700"><i class="fa-solid fa-envelope text-teal-600"></i> Envío:</span>`
+                + chip('', 'Todas', null, 'fa-list', 'bg-teal-600 text-white border-teal-600', 'bg-white text-teal-700 border-teal-200 hover:bg-teal-50')
+                + chip('si', 'Enviadas', nSi, 'fa-circle-check', 'bg-green-600 text-white border-green-500', 'bg-white text-green-700 border-green-200 hover:bg-green-100')
+                + chip('no', 'No enviadas', nNo, 'fa-circle-xmark', 'bg-red-600 text-white border-red-600', 'bg-white text-red-700 border-red-200 hover:bg-red-50')
+                + `</div>`;
+        }
+        function renderCuentasGuardadasLab() {
+            const cont = document.getElementById('lab-lista-container');
+            const resumen = document.getElementById('lab-lista-resumen');
+            if (!cont || !resumen) return;
+            const fechaDe = it => it.fecha || (it.creado ? it.creado.substring(0, 10) : '');
+            const base = labGuardadasBase;
+            const items = labFiltroEnvio === 'si' ? base.filter(it => it.enviado === true)
+                        : labFiltroEnvio === 'no' ? base.filter(it => it.enviado !== true) : base.slice();
+            const chips = chipsEnvioLabHTML(base);
+            if (!items.length) {
+                resumen.classList.add('hidden');
+                cont.innerHTML = chips + '<div class="text-center py-6 text-gray-400 italic text-sm">' + (labFiltroEnvio === 'si' ? 'No hay cuentas enviadas en ese rango de fechas.' : 'No hay cuentas sin enviar en ese rango de fechas.') + '</div>';
+                return;
+            }
+            {
                 // Resumen general del rango
                 const totalGeneral = items.reduce((s, it) => s + (Number(it.valor) || 0), 0);
                 resumen.innerHTML = '<i class="fa-solid fa-circle-info text-teal-600"></i> ' + items.length + ' cuenta(s) · Total $' + fmtMiles(totalGeneral);
@@ -19079,7 +19093,7 @@
                 items.forEach(it => { const f = fechaDe(it); (grupos[f] = grupos[f] || []).push(it); });
                 const fechas = Object.keys(grupos).sort((a, b) => (b || '').localeCompare(a || ''));
 
-                cont.innerHTML = '';
+                cont.innerHTML = chips;
                 fechas.forEach(fecha => {
                     const grupo = grupos[fecha];
                     const totalDia = grupo.reduce((s, it) => s + (Number(it.valor) || 0), 0);
@@ -19106,11 +19120,8 @@
                         cont.appendChild(row);
                     });
                 });
-            } catch (e) {
-                cont.innerHTML = '<div class="text-center py-4 text-red-500 text-sm">Error al cargar. Revisa las reglas de Firestore.</div>';
-                console.error(e);
             }
-        };
+        }
 
         window.cargarCuenta = async function(id) {
             try {
