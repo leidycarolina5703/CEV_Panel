@@ -254,6 +254,13 @@
         .ag-cita .n { font-size:10.5px; color:#4b5563; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
         .ag-cita.corta { display:flex; align-items:center; gap:5px; padding-top:0; padding-bottom:0; }
         .ag-cita.corta .p { font-size:11.5px; }
+        /* Especie de la visita: ícono antes del nombre; los felinos llevan borde y fondo morados */
+        .ag-cita .esp { margin-right:4px; font-size:11px; }
+        .ag-cita.felino { background:#f5effd; border-color:#dccbf5; border-left-color:#8b3fd9; }
+        .ag-cita.felino:hover { background:#ebdffb; }
+        .ag-cita.felino .h { color:#6d28d9; }
+        .ag-cita.felino .esp { color:#7c3aed; }
+        .ag-cita.canino .esp { color:#154390; }
         .ag-ahora { position:absolute; left:0; right:0; height:0; border-top:2px solid #ef4444; z-index:15; pointer-events:none; }
         .ag-ahora::before { content:""; position:absolute; left:-5px; top:-6px; width:10px; height:10px; border-radius:9999px; background:#ef4444; }
         @media (max-width: 640px) {
@@ -2866,6 +2873,14 @@
             <div>
                 <label class="fmt-lbl">Paciente</label>
                 <input type="text" id="cita-paciente" placeholder="Nombre del paciente" class="fmt-in">
+            </div>
+            <div>
+                <label class="fmt-lbl">Especie</label>
+                <input type="hidden" id="cita-especie">
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" data-especie-cita="Canino" onclick="elegirEspecieCita('Canino')" class="fmt-in flex items-center justify-center gap-2 font-semibold"><i class="fa-solid fa-dog"></i> Canino</button>
+                    <button type="button" data-especie-cita="Felino" onclick="elegirEspecieCita('Felino')" class="fmt-in flex items-center justify-center gap-2 font-semibold"><i class="fa-solid fa-cat"></i> Felino</button>
+                </div>
             </div>
             <input type="hidden" id="cita-propietario">
             <input type="hidden" id="cita-telefono">
@@ -16738,7 +16753,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-15.3';
+        const APP_VERSION = '2026-12-15.5';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -19390,6 +19405,13 @@
 
         let agendaRowH = 46; // alto de cada hora en px (cambia según la vista)
 
+        // Especie de la visita en el calendario
+        function iconoEspecieCita(e) {
+            return e === 'Felino' ? '<i class="fa-solid fa-cat esp" title="Felino"></i>'
+                 : e === 'Canino' ? '<i class="fa-solid fa-dog esp" title="Canino"></i>' : '';
+        }
+        function claseEspecieCita(e) { return e === 'Felino' ? ' felino' : e === 'Canino' ? ' canino' : ''; }
+
         function rangoHoras(citas) {
             let hMin = 7, hMax = 19;
             citas.forEach(c => {
@@ -19496,7 +19518,7 @@
                 const dur = c.duracion || 15;
                 const top = startMin / 60 * agendaRowH;
                 const height = Math.max(24, dur / 60 * agendaRowH);
-                html += `<div onclick="event.stopPropagation(); abrirModalCita('${fecha}', null, '${c.id}')" class="absolute rounded-lg bg-emerald-500 text-white overflow-hidden cursor-pointer hover:bg-emerald-600 px-2 py-0.5 shadow-sm" style="top:${top}px;height:${height}px;left:4px;right:4px;font-size:12px;line-height:1.2;z-index:10"><b>${esc(c.hora)}</b> · ${esc(c.paciente)}${c.propietario ? ` <span class="opacity-90">(${esc(c.propietario)})</span>` : ''}${dur ? ` <span class="opacity-75">— ${dur} min</span>` : ''}</div>`;
+                html += `<div onclick="event.stopPropagation(); abrirModalCita('${fecha}', null, '${c.id}')" class="absolute rounded-lg bg-emerald-500 text-white overflow-hidden cursor-pointer hover:bg-emerald-600 px-2 py-0.5 shadow-sm" style="top:${top}px;height:${height}px;left:4px;right:4px;font-size:12px;line-height:1.2;z-index:10"><b>${esc(c.hora)}</b> · ${c.especie === 'Felino' ? '<i class="fa-solid fa-cat" title="Felino"></i> ' : c.especie === 'Canino' ? '<i class="fa-solid fa-dog" title="Canino"></i> ' : ''}${esc(c.paciente)}${c.propietario ? ` <span class="opacity-90">(${esc(c.propietario)})</span>` : ''}${dur ? ` <span class="opacity-75">— ${dur} min</span>` : ''}</div>`;
             });
             html += `</div></div>`;
             if (citasDia.length === 0) html += '<p class="text-center text-xs text-gray-400 italic mt-2">Sin visitas este día. Toca una hora para agendar.</p>';
@@ -19600,12 +19622,13 @@
                     const dur = c.duracion || 15;
                     const top = startMin / 60 * agendaRowH;
                     const height = Math.max(24, dur / 60 * agendaRowH - 2);
-                    const titulo = `${esc(c.hora)} · ${esc(c.paciente)}${c.propietario ? ' · ' + esc(c.propietario) : ''}${c.nota ? ' — ' + esc(c.nota) : ''} (${dur} min)`;
+                    const titulo = `${esc(c.hora)} · ${esc(c.paciente)}${c.especie ? ' (' + esc(c.especie) + ')' : ''}${c.propietario ? ' · ' + esc(c.propietario) : ''}${c.nota ? ' — ' + esc(c.nota) : ''} (${dur} min)`;
                     const corta = height < 40;
+                    const esp = iconoEspecieCita(c.especie);
                     const cuerpo = corta
-                        ? `<span class="h">${esc(c.hora)}</span><span class="p">${esc(c.paciente)}</span>`
-                        : `<div class="h">${esc(c.hora)} <span style="font-weight:500;color:#6b7280">· ${dur} min</span></div><div class="p">${esc(c.paciente)}</div>${c.nota && height >= 56 ? `<div class="n">${esc(c.nota)}</div>` : ''}`;
-                    html += `<div onclick="event.stopPropagation(); abrirModalCita('${fecha}', null, '${c.id}')" title="${titulo}" class="ag-cita${corta ? ' corta' : ''}" style="top:${top + 1}px;height:${height}px">${cuerpo}</div>`;
+                        ? `<span class="h">${esc(c.hora)}</span><span class="p">${esp}${esc(c.paciente)}</span>`
+                        : `<div class="h">${esc(c.hora)} <span style="font-weight:500;color:#6b7280">· ${dur} min</span></div><div class="p">${esp}${esc(c.paciente)}</div>${c.nota && height >= 56 ? `<div class="n">${esc(c.nota)}</div>` : ''}`;
+                    html += `<div onclick="event.stopPropagation(); abrirModalCita('${fecha}', null, '${c.id}')" title="${titulo}" class="ag-cita${corta ? ' corta' : ''}${claseEspecieCita(c.especie)}" style="top:${top + 1}px;height:${height}px">${cuerpo}</div>`;
                 });
                 if (esHoy && minAhora >= 0 && minAhora <= (hMax - hMin) * 60) html += `<div class="ag-ahora" style="top:${minAhora / 60 * agendaRowH}px" title="Hora actual"></div>`;
                 html += `</div>`;
@@ -19641,6 +19664,7 @@
             document.getElementById('cita-propietario').value = c ? (c.propietario || '') : '';
             document.getElementById('cita-telefono').value = c ? (c.telefono || '') : '';
             document.getElementById('cita-nota').value = c ? (c.nota || '') : '';
+            pintarEspecieCita(c ? (c.especie || '') : '');
             document.getElementById('cita-modal-titulo').innerHTML = citaId
                 ? '<i class="fa-solid fa-pen"></i> Editar visita'
                 : '<i class="fa-solid fa-calendar-plus"></i> Nueva visita';
@@ -19652,7 +19676,24 @@
             ['cita-hora-h', 'cita-hora-m', 'cita-duracion', 'cita-paciente', 'cita-propietario', 'cita-telefono', 'cita-nota'].forEach(id => {
                 const el = document.getElementById(id); if (el) el.disabled = !editable;
             });
+            document.querySelectorAll('[data-especie-cita]').forEach(b => { b.disabled = !editable; });
             document.getElementById('cita-modal').classList.remove('hidden');
+        };
+
+        // Especie de la visita (Canino / Felino). Opcional: tocar la elegida la quita.
+        function pintarEspecieCita(v) {
+            document.getElementById('cita-especie').value = v || '';
+            document.querySelectorAll('[data-especie-cita]').forEach(b => {
+                const on = b.dataset.especieCita === v;
+                b.style.backgroundColor = on ? '#eff6ff' : '';
+                b.style.borderColor = on ? '#154390' : '';
+                b.style.color = on ? '#154390' : '#6b7280';
+                b.style.boxShadow = on ? 'inset 0 0 0 1px #154390' : '';
+            });
+        }
+        window.elegirEspecieCita = function(v) {
+            const actual = document.getElementById('cita-especie').value;
+            pintarEspecieCita(actual === v ? '' : v);
         };
 
         window.cerrarModalCita = function() {
@@ -19675,6 +19716,7 @@
             const propietario = (document.getElementById('cita-propietario').value || '').trim();
             const telefono = (document.getElementById('cita-telefono').value || '').trim();
             const nota = (document.getElementById('cita-nota').value || '').trim();
+            const especie = document.getElementById('cita-especie').value || '';
             if (!hora) { showToast("Indica la hora de la visita.", true); return; }
             if (!paciente) { showToast("Escribe el nombre del paciente.", true); return; }
 
@@ -19684,7 +19726,7 @@
             try {
                 const id = editandoCitaId || String(Date.now());
                 await guardarDocSeguro(doc(db, "citas", id), {
-                    fecha: agendaDiaSel, hora, duracion, paciente, propietario, telefono, nota,
+                    fecha: agendaDiaSel, hora, duracion, paciente, especie, propietario, telefono, nota,
                     creado: new Date().toISOString(),
                     uid: (auth.currentUser ? auth.currentUser.uid : '')
                 }, { parcial: true });
