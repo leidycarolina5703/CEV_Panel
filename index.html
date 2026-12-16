@@ -11047,7 +11047,10 @@
                 { id: 'estomago', label: 'Estómago', tipo: 'area', rows: 3, def: 'Pared con grosor adecuado, estratificación normal, contenido alimenticio/gaseoso/liquido/ mixto, motilidad normal.' },
                 { id: 'intestino', label: 'Intestino delgado', tipo: 'area', rows: 3, def: 'Pared con grosor normal, estratificación normal, motilidad sin alteraciones, contenido alimenticio/gaseoso/liquido/ mixto.' },
                 { id: 'colon', label: 'Colon', tipo: 'area', rows: 2, def: 'Pared con grosor normal, se evidencia contenido heterogéneo en moderada cantidad.' },
-                { id: 'linfonodos', label: 'Linfonodos', tipo: 'area', rows: 2, def: 'Sin cambios en tamaño y ecogenicidad.' }
+                { id: 'linfonodos', label: 'Linfonodos', tipo: 'area', rows: 2, def: 'Sin cambios en tamaño y ecogenicidad.' },
+                // Glándula adrenal: dos campos en un mismo recuadro; en el PDF sale una fila con solo los lados que se llenaron
+                { id: 'adrenal_izq', label: 'Glándula adrenal izquierda', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal' },
+                { id: 'adrenal_der', label: 'Glándula adrenal derecha', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal' }
             ]},
             { id: 'conclusiones_sec', titulo: 'Conclusiones del estudio ecográfico', icono: 'fa-file-signature', campos: [
                 { id: 'conclusiones', label: 'Conclusiones', tipo: 'area', rows: 4 }
@@ -16735,7 +16738,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-15.2';
+        const APP_VERSION = '2026-12-15.3';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
