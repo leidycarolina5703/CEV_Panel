@@ -6419,12 +6419,90 @@
             return y;
         }
 
+        // ===== Texto justificado en los informes =====
+        // Normaliza el texto (saltos de línea de Word, guiones invisibles, espacios raros) y lo parte en
+        // renglones sin cortar palabras; "fin" marca el último renglón de cada párrafo (ese no se estira).
+        function normalizarTextoPDF(t) {
+            return String(t == null ? '' : t)
+                .replace(/\r\n?|[\u2028\u2029\u000b\u000c\u0085]/g, '\n')
+                .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '')         // guion suave y caracteres invisibles
+                .replace(/[\t\u00a0\u2007\u202f]/g, ' ')
+                // Salto de renglón en mitad de una frase (texto pegado de Word): si el renglón no termina en signo
+                // de puntuación y el siguiente empieza en minúscula, se unen para que la frase no quede cortada.
+                .replace(/([^\s.:;!?])[ ]*\n[ ]*(?=[a-záéíóúüñ(])/g, '$1 ');
+        }
+        function partirParrafosPDF(pdf, txt, ancho) {
+            const lineas = [], fin = [];
+            normalizarTextoPDF(txt).split('\n').forEach(par => {
+                const ls = pdf.splitTextToSize(par.replace(/ {2,}/g, ' ').trim(), ancho);
+                (ls.length ? ls : ['']).forEach((l, i, a) => { lineas.push(l); fin.push(i === a.length - 1); });
+            });
+            return { lineas, fin };
+        }
+        // Un renglón justificado: reparte el espacio sobrante entre las palabras. El último renglón de un párrafo
+        // y los renglones que quedarían con huecos exagerados se dejan alineados a la izquierda.
+        function lineaJustificadaPDF(pdf, ln, x, y, w, ultima) {
+            const pal = String(ln).trim().split(/\s+/).filter(Boolean);
+            if (!pal.length) return;
+            if (ultima || pal.length < 2) { pdf.text(pal.join(' '), x, y); return; }
+            const anchoPal = pal.reduce((t, p) => t + pdf.getTextWidth(p), 0);
+            const hueco = (w - anchoPal) / (pal.length - 1);
+            if (hueco > pdf.getTextWidth(' ') * 4 || hueco < 0) { pdf.text(pal.join(' '), x, y); return; }
+            let xx = x; pal.forEach(p => { pdf.text(p, xx, y); xx += pdf.getTextWidth(p) + hueco; });
+        }
+        // Dibuja renglones [desde, desde+n) uno debajo del otro, justificados
+        function lineasJustificadasPDF(pdf, partes, desde, n, x, y, w, lh) {
+            for (let i = 0; i < n && desde + i < partes.lineas.length; i++)
+                lineaJustificadaPDF(pdf, partes.lineas[desde + i], x, y + i * lh, w, partes.fin[desde + i] || desde + i === partes.lineas.length - 1);
+        }
+        // Tablas (autoTable): las celdas de texto normal con varios renglones salen justificadas.
+        // Se usan exactamente los mismos renglones que calculó la tabla; si algo no coincide, la celda queda como estaba.
+        function justificarCeldaAntesPDF(pdf, data) {
+            const c = data.cell, st = c.styles || {};
+            if (data.section !== 'body' || !Array.isArray(c.text) || c.text.length < 2) return;
+            if ((st.halign && st.halign !== 'left') || st.fontStyle === 'bold' || (st.overflow && st.overflow !== 'linebreak')) return;
+            const raw = (c.raw && typeof c.raw === 'object' && !Array.isArray(c.raw)) ? c.raw.content : c.raw;
+            if (raw == null || typeof raw === 'object') return;
+            const ancho = c.width - c.padding('left') - c.padding('right');
+            const k = pdf.internal.scaleFactor;
+            const lineas = [], fin = [];
+            String(raw).split(/\r\n|\r|\n/g).forEach(par => {
+                const ls = pdf.splitTextToSize(par, ancho + 1 / k, { fontSize: st.fontSize });
+                (ls.length ? ls : ['']).forEach((l, i, a) => { lineas.push(l); fin.push(i === a.length - 1); });
+            });
+            if (lineas.length !== c.text.length || lineas.some((l, i) => l !== c.text[i])) return;
+            c.__just = { lineas, fin, ancho };
+            c.text = [];   // la tabla dibuja el fondo y el borde; el texto se pone después, justificado
+        }
+        function justificarCeldaDespuesPDF(pdf, data) {
+            const c = data.cell, j = c.__just;
+            if (!j) return;
+            const k = pdf.internal.scaleFactor, fs = pdf.internal.getFontSize() / k;
+            const lh = fs * (pdf.getLineHeightFactor ? pdf.getLineHeightFactor() : 1.15);
+            const pos = c.getTextPos();
+            let y = pos.y + fs * (2 - 1.15);
+            if (c.styles.valign === 'middle') y -= (j.lineas.length / 2) * lh;
+            else if (c.styles.valign === 'bottom') y -= j.lineas.length * lh;
+            lineasJustificadasPDF(pdf, j, 0, j.lineas.length, pos.x, y, j.ancho, lh);
+            c.text = j.lineas; delete c.__just;
+        }
+
         // Las tablas que continúan en otra página empiezan más abajo, para no quedar debajo del logo
         // que se sella arriba a la derecha, y terminan antes del número de página.
-        function prepararPDFInforme(pdf) {
+        function prepararPDFInforme(pdf, opciones) {
             const original = pdf.autoTable;
+            const justificar = !(opciones && opciones.justificar === false);
             pdf.autoTable = function(o) {
                 o = Object.assign({}, o);
+                if (justificar) {
+                    // Limpia el texto de las celdas (saltos de Word, guiones invisibles…) para que no se corten palabras
+                    const limpiar = v => typeof v === 'string' ? normalizarTextoPDF(v)
+                        : (v && typeof v === 'object' && !Array.isArray(v) && typeof v.content === 'string') ? Object.assign({}, v, { content: normalizarTextoPDF(v.content) }) : v;
+                    if (Array.isArray(o.body)) o.body = o.body.map(f => Array.isArray(f) ? f.map(limpiar) : (f && typeof f === 'object' && !('content' in f)) ? Object.fromEntries(Object.entries(f).map(([k, v]) => [k, limpiar(v)])) : f);
+                    const antes = o.willDrawCell, despues = o.didDrawCell;
+                    o.willDrawCell = function(data) { if (antes && antes(data) === false) return false; justificarCeldaAntesPDF(pdf, data); };
+                    o.didDrawCell = function(data) { justificarCeldaDespuesPDF(pdf, data); if (despues) return despues(data); };
+                }
                 if (o.rowPageBreak == null) o.rowPageBreak = 'avoid';   // una fila no se parte entre dos páginas
                 if (o.margin == null || (typeof o.margin === 'object' && !Array.isArray(o.margin))) {
                     o.margin = Object.assign({ top: 62, bottom: 46 }, o.margin || {});
@@ -9485,12 +9563,13 @@
                 if (!lleno(texto)) return;
                 const t = (texto || '').toString().trim() || '—';
                 pdf.setFont(undefined, 'normal'); pdf.setFontSize(8.5);
-                const lineas = pdf.splitTextToSize(t, W - 24);
+                const partes = partirParrafosPDF(pdf, t, W - 24);   // justificado, sin cortar palabras
+                const lineas = partes.lineas;
                 if (y + 12 + 14 + Math.min(lineas.length, 2) * 11 + 20 > PH - 44) { pdf.addPage(); y = 44; }   // título + 2 líneas
                 tituloSeccion(titulo);
                 cajaPartida(lineas.map(() => 11), (i, n, ty) => {
                     pdf.setFont(undefined, 'normal'); pdf.setTextColor(50, 50, 50); pdf.setFontSize(8.5);
-                    pdf.text(lineas.slice(i, i + n), M + 12, ty);
+                    lineasJustificadasPDF(pdf, partes, i, n, M + 12, ty, W - 24, 11);
                 });
             }
             function grillaCampos(titulo, items) {
@@ -9537,9 +9616,10 @@
                     const lblW = pdf.getTextWidth(lbl);
                     pdf.setFont(undefined, 'normal');
                     const valTxt = (p[1] || '').toString().trim() || '—';
-                    const vlines = pdf.splitTextToSize(valTxt, anchoVal - lblW - 6);
+                    const vpartes = partirParrafosPDF(pdf, valTxt, anchoVal - lblW - 6);   // justificado
+                    const vlines = vpartes.lineas;
                     alto += Math.max(1, vlines.length) * 11;
-                    return { lbl, lblW, vlines };
+                    return { lbl, lblW, vlines, vpartes, vancho: anchoVal - lblW - 6 };
                 });
                 const altos = prep.map(p => Math.max(1, p.vlines.length) * 11);
                 if (y + 12 + 14 + (altos[0] || 11) + 20 > PH - 44) { pdf.addPage(); y = 44; }   // título + primera fila
@@ -9549,7 +9629,7 @@
                         pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(...AZUL);
                         pdf.text(p.lbl, M + 12, ty);
                         pdf.setFont(undefined, 'normal'); pdf.setTextColor(50, 50, 50);
-                        pdf.text(p.vlines, M + 12 + p.lblW + 4, ty);
+                        lineasJustificadasPDF(pdf, p.vpartes, 0, p.vlines.length, M + 12 + p.lblW + 4, ty, p.vancho, 11);
                         ty += Math.max(1, p.vlines.length) * 11;
                     });
                 });
@@ -9829,20 +9909,22 @@
                 if (!String(texto == null ? '' : texto).trim()) return;   // vacío: no sale
                 const t = (texto || '').toString().trim() || '—';
                 pdf.setFont(undefined, 'normal'); pdf.setFontSize(9);
-                let lineas = pdf.splitTextToSize(t, W - 24);
+                const partes = partirParrafosPDF(pdf, t, W - 24);   // texto justificado, sin cortar palabras
                 const LH = 12, LIM = PH - 50;
                 if (y + 12 + LH + 14 + 20 > LIM) { pdf.addPage(); y = 44; }
                 tituloSeccion(tit);
-                while (lineas.length) {
+                let desde = 0;
+                while (desde < partes.lineas.length) {
                     const caben = Math.max(1, Math.floor((LIM - y - 14) / LH));
-                    const trozo = lineas.slice(0, caben); lineas = lineas.slice(caben);
-                    const alto = trozo.length * LH + 14;
+                    const n = Math.min(caben, partes.lineas.length - desde);
+                    const alto = n * LH + 14;
                     pdf.setDrawColor(...BORDE); pdf.setLineWidth(0.8);
                     pdf.roundedRect(M, y, W, alto, 5, 5, 'S');
                     pdf.setFont(undefined, 'normal'); pdf.setFontSize(9); pdf.setTextColor(50, 50, 50);
-                    pdf.text(trozo, M + 12, y + 14, { lineHeightFactor: LH / 9 });
+                    lineasJustificadasPDF(pdf, partes, desde, n, M + 12, y + 14, W - 24, LH);
+                    desde += n;
                     y += alto + 12;
-                    if (lineas.length) { pdf.addPage(); y = 44; }
+                    if (desde < partes.lineas.length) { pdf.addPage(); y = 44; }
                 }
             }
             seccionTexto("Descripción de hallazgos", campos.hallazgos);
@@ -9963,24 +10045,26 @@
                     pdf.setFont(undefined, 'normal');
                     const txt = (pr[1] || '').toString().trim() || '—';
                     const ancho = sinEtiqueta ? anchoVal : anchoVal - lblW - 6;
-                    return { lbl, lblW, lineas: pdf.splitTextToSize(txt, ancho), solo: sinEtiqueta };
+                    const partes = partirParrafosPDF(pdf, txt, ancho);   // justificado, sin cortar palabras
+                    return { lbl, lblW, ancho, partes, lineas: partes.lineas, solo: sinEtiqueta };
                 });
                 if (y + 12 + padTop + LH * 2 + 20 > LIM) { pdf.addPage(); y = TOP; }
                 tituloSeccion(tit);
                 let cajaIni = y, ty = y + padTop;
                 const cerrarCaja = () => { pdf.setDrawColor(...BORDE); pdf.setLineWidth(0.8); pdf.roundedRect(M, cajaIni, W, ty - cajaIni - LH + 10, 5, 5, 'S'); };
                 filas.forEach(f => {
-                    let lineas = f.lineas.slice();
+                    let desde = 0;
                     let primera = true;
-                    while (lineas.length) {
+                    while (desde < f.lineas.length) {
                         if (ty + 4 > LIM) { cerrarCaja(); pdf.addPage(); y = TOP; cajaIni = y; ty = y + padTop; }
                         const caben = Math.max(1, Math.floor((LIM - ty) / LH) + 1);
-                        const trozo = lineas.slice(0, caben); lineas = lineas.slice(caben);
+                        const n = Math.min(caben, f.lineas.length - desde);
                         const xVal = f.solo ? M + 12 : M + 12 + f.lblW + 4;
                         if (primera && !f.solo) { pdf.setFont(undefined, 'bold'); pdf.setFontSize(8.5); pdf.setTextColor(...AZUL); pdf.text(f.lbl, M + 12, ty); }
                         pdf.setFont(undefined, 'normal'); pdf.setFontSize(8.5); pdf.setTextColor(50, 50, 50);
-                        pdf.text(trozo, xVal, ty, { lineHeightFactor: LH / 8.5 });
-                        ty += trozo.length * LH;
+                        lineasJustificadasPDF(pdf, f.partes, desde, n, xVal, ty, f.ancho, LH);
+                        ty += n * LH;
+                        desde += n;
                         primera = false;
                     }
                     ty += 3;
@@ -10109,19 +10193,8 @@
 
             // ---------- Secciones (tarjeta con encabezado; texto justificado; continúan en la página siguiente) ----------
             const FS = 9, LH = 12, PAD = 10, CABH = 19, LBLW = 112, GAPF = 6;
-            const lineaJustificada = (ln, x, yy, w, ultima) => {
-                const pal = String(ln).trim().split(/\s+/).filter(Boolean);
-                if (ultima || pal.length < 2) { pdf.text(pal.join(' '), x, yy); return; }
-                const anchoPal = pal.reduce((t, p) => t + pdf.getTextWidth(p), 0);
-                const hueco = (w - anchoPal) / (pal.length - 1);
-                if (hueco > pdf.getTextWidth(' ') * 4) { pdf.text(pal.join(' '), x, yy); return; }   // evita huecos exagerados
-                let xx = x; pal.forEach(p => { pdf.text(p, xx, yy); xx += pdf.getTextWidth(p) + hueco; });
-            };
-            const partir = (txt, ancho) => {
-                const lineas = [], fin = [];
-                String(txt).split(/\r?\n/).forEach(par => { const ls = pdf.splitTextToSize(par, ancho); (ls.length ? ls : ['']).forEach((l, i, a) => { lineas.push(l); fin.push(i === a.length - 1); }); });
-                return { lineas, fin };
-            };
+            const lineaJustificada = (ln, x, yy, w, ultima) => lineaJustificadaPDF(pdf, ln, x, yy, w, ultima);
+            const partir = (txt, ancho) => partirParrafosPDF(pdf, txt, ancho);
             function seccion(titulo, pares, opt) {
                 opt = opt || {};
                 pares = pares.filter(pr => String(pr[1] == null ? '' : pr[1]).trim());   // solo lo que se llenó
@@ -10804,8 +10877,8 @@
             // Párrafo con un inicio en negrita (subrayado si el formato lo pide) y el resto normal, en el mismo renglón
             function parrafo(negrita, texto, x0, ancho, prefijo, subrayar) {
                 const tokens = [];
-                (negrita || '').split(/\s+/).filter(Boolean).forEach(w => tokens.push({ t: w, b: true }));
-                (texto || '').split(/\s+/).filter(Boolean).forEach(w => tokens.push({ t: w, b: false }));
+                normalizarTextoPDF(negrita).split(/\s+/).filter(Boolean).forEach(w => tokens.push({ t: w, b: true }));
+                normalizarTextoPDF(texto).split(/\s+/).filter(Boolean).forEach(w => tokens.push({ t: w, b: false }));
                 if (!tokens.length) return;
                 pdf.setFontSize(FS);
                 pdf.setFont(undefined, 'normal');
@@ -10823,6 +10896,10 @@
                     if (y > LIM) { pdf.addPage(); y = TOP; }
                     if (i === 0 && prefijo) { pdf.setFont(undefined, 'normal'); pdf.setFontSize(FS); pdf.setTextColor(55, 55, 55); pdf.text(prefijo, x0, y); }
                     let x = x0 + sangria;
+                    // Justificado: el espacio que sobra se reparte entre las palabras (menos en el último renglón)
+                    const ocupado = r.reduce((t, tk) => t + tk.w, 0) + esp * (r.length - 1);
+                    let extra = (i < renglones.length - 1 && r.length > 1) ? (ancho - sangria - ocupado) / (r.length - 1) : 0;
+                    if (extra < 0 || extra > esp * 4) extra = 0;
                     r.forEach((tk, j) => {
                         pdf.setFont(undefined, tk.b ? 'bold' : 'normal'); pdf.setFontSize(FS);
                         const c = tk.b ? 25 : 55; pdf.setTextColor(c, c, c);
@@ -10830,9 +10907,9 @@
                         if (tk.b && subrayar) {
                             const sig = r[j + 1];
                             pdf.setDrawColor(25, 25, 25); pdf.setLineWidth(0.5);
-                            pdf.line(x, y + 1.6, x + tk.w + (sig && sig.b ? esp : 0), y + 1.6);
+                            pdf.line(x, y + 1.6, x + tk.w + (sig && sig.b ? esp + extra : 0), y + 1.6);
                         }
-                        x += tk.w + esp;
+                        x += tk.w + esp + extra;
                     });
                     y += LH;
                 });
@@ -10844,13 +10921,13 @@
                 f.ventanas.forEach(([k, lab]) => {
                     const t = (campos[pref + id + '_' + k] || '').toString().trim();
                     if (!t) return;
-                    t.split(/\n\s*\n/).forEach((p, i) => { parrafo(i === 0 ? lab : '', p.replace(/\s*\n\s*/g, ' '), M, W, '', f.subrayar); y += 5; });
+                    normalizarTextoPDF(t).split(/\n\s*\n/).forEach((p, i) => { parrafo(i === 0 ? lab : '', p.replace(/\s*\n\s*/g, ' '), M, W, '', f.subrayar); y += 5; });
                     y += 2;
                 });
                 y += 4;
             }
             function lista(texto, numerada) {
-                const lineas = (texto || '').split('\n').map(x => x.replace(/^\s*([-•·]|\d+[).])\s*/, '').trim()).filter(Boolean);
+                const lineas = normalizarTextoPDF(texto).split('\n').map(x => x.replace(/^\s*([-•·]|\d+[).])\s*/, '').trim()).filter(Boolean);
                 lineas.forEach((l, i) => { parrafo('', l, M + 10, W - 10, numerada ? (i + 1) + ')' : '•'); y += 3; });
             }
             const hay = k => (campos[k] || '').toString().trim();
@@ -10859,7 +10936,7 @@
                 f.lados.forEach(([id, , tit]) => lado(id, tit));
             }
             if (hay('conclusiones')) { tituloSeccion(f.concl); lista(campos.conclusiones, f.numerada); y += 8; }
-            if (hay('comentarios')) { tituloSeccion(f.coment); campos.comentarios.toString().trim().split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(l => { parrafo('', l, M, W); y += 4; }); y += 2; }
+            if (hay('comentarios')) { tituloSeccion(f.coment); normalizarTextoPDF(campos.comentarios).trim().split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(l => { parrafo('', l, M, W); y += 4; }); y += 2; }
             y = bloqueResponsablePDF(pdf, y, campos.firma || MEDICO_INFORMES, TOP);
             y = fotosPDF(pdf, d.imagenes, y + 4, TOP, null, true);
 
@@ -16753,7 +16830,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-15.5';
+        const APP_VERSION = '2026-12-15.6';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -22438,7 +22515,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
         function construirRondaPDF(p) {
             if (!window.jspdf || !window.jspdf.jsPDF) { showToast("No se pudo cargar el generador de PDF. Revisa tu conexión.", true); return null; }
             const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF({ unit: 'pt', format: 'a4' }); prepararPDFInforme(pdf);
+            const pdf = new jsPDF({ unit: 'pt', format: 'a4' }); prepararPDFInforme(pdf, { justificar: false });
             const AZUL = [21, 67, 144];
             const M = 40;
             const W = pdf.internal.pageSize.getWidth();
@@ -24152,7 +24229,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
         function construirTurnoPDF(d, fotos) {
             if (!window.jspdf || !window.jspdf.jsPDF) { showToast("No se pudo cargar el generador de PDF.", true); return null; }
             const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF({ unit: 'pt', format: 'a4' }); prepararPDFInforme(pdf);
+            const pdf = new jsPDF({ unit: 'pt', format: 'a4' }); prepararPDFInforme(pdf, { justificar: false });
             const AZUL = [21, 67, 144], BORDE = [180, 180, 180], ENCA = [240, 243, 248];
             const PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
             const M = 40, W = PW - 2 * M;
