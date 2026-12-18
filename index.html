@@ -16856,7 +16856,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-18.3';
+        const APP_VERSION = '2026-12-18.4';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -17676,9 +17676,12 @@
         // Personas que pueden firmar/cobrar las cuentas de laboratorio
         const LAB_ACREEDORES = [
             { n: "CYNDI MONTES ARENAS", cc: "1.053.769.043" },
-            { n: "MARGARITA MARIA ARIAS GIRALDO", cc: "30.328.806" },
+            { n: "MARGARITA MARIA ARIAS GIRALDO", cc: "30.328.862" },
             { n: "ADRIANA MARIA CORREA SALGADO", cc: "30.405.943" }
         ];
+        // Cédulas que estuvieron mal escritas: las cuentas ya guardadas con el número viejo salen con el correcto
+        const LAB_CC_CORREGIDAS = { '30328806': '30.328.862' };   // Margarita María Arias Giraldo
+        function ccAcreedorLab(cc) { const k = String(cc || '').replace(/\D/g, ''); return LAB_CC_CORREGIDAS[k] || cc || ''; }
         // Responsable de la cuenta abierta (puede ser distinto del predeterminado)
         let labAcreedor = { n: LAB_DEFAULTS.acreedorNombre, cc: LAB_DEFAULTS.acreedorCC };
         let labConfigCargada = false;
@@ -18008,7 +18011,7 @@
             const chk = document.getElementById('lab-detallar'); if (chk) chk.checked = d.detallar !== false;
             examenesSel = Array.isArray(d.examenes) ? d.examenes.map(e => ({ n: e.n, p: Number(e.p) || 0, incluye: e.incluye || "" })) : [];
             cuentaIdActual = null;
-            if (d.acreedorNombre) { labAcreedor = { n: String(d.acreedorNombre).toUpperCase(), cc: d.acreedorCC || '' }; pintarAcreedorLab(); }
+            if (d.acreedorNombre) { labAcreedor = { n: String(d.acreedorNombre).toUpperCase(), cc: ccAcreedorLab(d.acreedorCC) }; pintarAcreedorLab(); }
             renderExamenesSel();
             actualizarPreviewCuenta();
         }
@@ -18482,7 +18485,7 @@
         };
 
         function acreedorPredeterminadoLab() {
-            labAcreedor = { n: String(LAB_CONFIG.acreedorNombre || LAB_DEFAULTS.acreedorNombre).toUpperCase(), cc: LAB_CONFIG.acreedorCC || LAB_DEFAULTS.acreedorCC };
+            labAcreedor = { n: String(LAB_CONFIG.acreedorNombre || LAB_DEFAULTS.acreedorNombre).toUpperCase(), cc: ccAcreedorLab(LAB_CONFIG.acreedorCC || LAB_DEFAULTS.acreedorCC) };
         }
 
         async function loadConfigLab() {
@@ -19261,7 +19264,7 @@
                 const chkDet = document.getElementById('lab-detallar'); if (chkDet) chkDet.checked = !!it.detallar;
                 document.getElementById('lab-concepto-base').value = it.conceptoBase || 'Realización de exámenes de laboratorio del paciente';
                 document.getElementById('lab-valor').value = it.valor ? Number(it.valor).toLocaleString('es-CO') : '';
-                if (it.acreedorNombre) labAcreedor = { n: String(it.acreedorNombre).toUpperCase(), cc: it.acreedorCC || '' }; else acreedorPredeterminadoLab();
+                if (it.acreedorNombre) labAcreedor = { n: String(it.acreedorNombre).toUpperCase(), cc: ccAcreedorLab(it.acreedorCC) }; else acreedorPredeterminadoLab();
                 pintarAcreedorLab();
                 poblarSelectExamenes('');
                 renderExamenesSel();
@@ -19285,7 +19288,7 @@
                 const d = {
                     ...it,
                     deudorCC: formatearCC(it.deudorCC),
-                    acreedorCC: formatearCC(it.acreedorCC || LAB_CONFIG.acreedorCC),
+                    acreedorCC: formatearCC(ccAcreedorLab(it.acreedorCC || LAB_CONFIG.acreedorCC)),
                     fechaLarga: fechaLargaCuenta(it.fecha, it.ciudad || LAB_CONFIG.ciudad),
                     valorFmt: fmtMiles(it.valor),
                     valorLetras: it.valorLetras || valorEnLetras(it.valor)
