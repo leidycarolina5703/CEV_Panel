@@ -10523,7 +10523,7 @@
                 if (c.tipo === 'tabla') return filasTabla(c).length > 0;
                 if (opts.responsable && c.id === 'firma') return false;
                 if ((opts.ocultar || []).includes(c.id)) return false;
-                if (c.si && (c.si.casilla ? !(campos[c.si.campo] || []).includes(c.si.valor) : texto(campos[c.si.campo]) !== c.si.valor)) return false;
+                if (c.si && (c.si.casilla ? !(campos[c.si.campo] || []).includes(c.si.valor) : !String(c.si.valor).split('|').includes(texto(campos[c.si.campo])))) return false;
                 return !!valor(c);
             };
             secciones.forEach(sec => {
@@ -10578,7 +10578,7 @@
                     if (opts.responsable && c.id === 'firma') return;   // va en el recuadro del médico responsable
                     if ((opts.ocultar || []).includes(c.id)) return;
                     if (omitir && c.tipo !== 'tabla' && !(c.junto && c.gtitulo) && !campoConDato(c)) return;
-                    if (c.si && (c.si.casilla ? !(campos[c.si.campo] || []).includes(c.si.valor) : texto(campos[c.si.campo]) !== c.si.valor)) return;
+                    if (c.si && (c.si.casilla ? !(campos[c.si.campo] || []).includes(c.si.valor) : !String(c.si.valor).split('|').includes(texto(campos[c.si.campo])))) return;
                     if (c.tipo === 'tabla') { volcarCampos(); tabla(c); return; }
                     // en las secciones en cuadrícula los datos cortos van de a dos por fila; lo largo, a todo el ancho
                     if (c.junto && c.gtitulo) {
@@ -11140,9 +11140,20 @@
                 { id: 'intestino', label: 'Intestino delgado', tipo: 'area', rows: 3, def: 'Pared con grosor normal, estratificación normal, motilidad sin alteraciones, contenido alimenticio/gaseoso/liquido/ mixto.' },
                 { id: 'colon', label: 'Colon', tipo: 'area', rows: 2, def: 'Pared con grosor normal, se evidencia contenido heterogéneo en moderada cantidad.' },
                 { id: 'linfonodos', label: 'Linfonodos', tipo: 'area', rows: 2, def: 'Sin cambios en tamaño y ecogenicidad.' },
-                // Glándula adrenal: dos campos en un mismo recuadro; en el PDF sale una fila con solo los lados que se llenaron
-                { id: 'adrenal_izq', label: 'Glándula adrenal izquierda', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal' },
-                { id: 'adrenal_der', label: 'Glándula adrenal derecha', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal' }
+                // Glándula adrenal: dos campos en un mismo recuadro, con hallazgos normales por defecto; en el PDF sale una fila con solo los lados que tengan texto
+                { id: 'adrenal_izq', label: 'Glándula adrenal izquierda', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal', def: 'Forma normal, ecogenicidad y ecotextura sin alteraciones, tamaño polo caudal normal (0.63 cm).' },
+                { id: 'adrenal_der', label: 'Glándula adrenal derecha', tipo: 'area', rows: 2, junto: 'adrenal', gtitulo: 'Glándula adrenal', def: 'Forma normal, ecogenicidad y ecotextura sin alteraciones, tamaño polo caudal normal (0.42 cm).' },
+                // Órganos reproductivos y hallazgos adicionales: en el PDF solo salen si tienen texto
+                // Aparecen según el sexo elegido (y solo salen en el PDF si corresponden a ese sexo)
+                { id: 'utero', label: 'Útero', tipo: 'area', rows: 2, si: { campo: 'sexo', valor: 'Hembra|Hembra esterilizada' } },
+                // Testículos: dos campos en un mismo recuadro (como Glándula adrenal)
+                { id: 'testiculo_izq', label: 'Testículo izquierdo', tipo: 'area', rows: 2, junto: 'testiculos', gtitulo: 'Testículos', si: { campo: 'sexo', valor: 'Macho' },
+                  def: 'Ubicado en región escrotal, tamaño normal (2.2cm) con ecogenicidad y ecotextura homogénea.' },
+                { id: 'testiculo_der', label: 'Testículo derecho', tipo: 'area', rows: 2, junto: 'testiculos', gtitulo: 'Testículos', si: { campo: 'sexo', valor: 'Macho' },
+                  def: 'Ubicado en zona escrotal, tamaño normal (1.9cm), con ecogenicidad y ecotextura homogénea.' },
+                { id: 'prostata', label: 'Próstata', tipo: 'area', rows: 2, si: { campo: 'sexo', valor: 'Macho|Macho castrado' },
+                  def: 'Presenta tamaño normal con unas medidas de 1.9 x 2.2 x 1.5 cm, bordes bien definidos, hipoecogénica con ecotextura homogénea' },
+                { id: 'hallazgos_adicionales', label: 'Hallazgos adicionales', tipo: 'area', rows: 3 }
             ]},
             { id: 'conclusiones_sec', titulo: 'Conclusiones del estudio ecográfico', icono: 'fa-file-signature', campos: [
                 { id: 'conclusiones', label: 'Conclusiones', tipo: 'area', rows: 4 }
@@ -11152,7 +11163,20 @@
                 { id: 'credenciales', label: 'Títulos y tarjeta profesional', tipo: 'area', rows: 2, def: 'M.V.Z., Universidad de Caldas · TP: 40431\nEsp. Imagenología Veterinaria, U CES' }
             ]}
         ];
+        // Informes guardados con el campo anterior «Testículos» (un solo texto): se reparte en izquierdo / derecho.
+        // Si el texto no trae «Testículo izquierdo:» / «Testículo derecho:», queda completo en el izquierdo.
+        function ecoMigrarTesticulos(campos) {
+            const t = String(campos.testiculos || '').trim();
+            if (!t || (campos.testiculo_izq || '').trim() || (campos.testiculo_der || '').trim()) return campos;
+            const m = t.match(/test[ií]culo\s+izquierdo\s*:\s*([\s\S]*?)(?=test[ií]culo\s+derecho\s*:|$)/i);
+            const n = t.match(/test[ií]culo\s+derecho\s*:\s*([\s\S]*?)(?=test[ií]culo\s+izquierdo\s*:|$)/i);
+            if (m || n) { campos.testiculo_izq = m ? m[1].trim() : ''; campos.testiculo_der = n ? n[1].trim() : ''; }
+            else campos.testiculo_izq = t;
+            delete campos.testiculos;
+            return campos;
+        }
         function construirEcoPDF(titulo, secciones, d) {
+            d = Object.assign({}, d, { campos: ecoMigrarTesticulos(Object.assign({}, d.campos || {})) });
             return construirRegQxPDF(titulo, secciones, d, { titulo: 'Ecografía', sub: 'Ecografía abdominal', omitirVacios: true, completas: ['ident'], responsable: true,
                 ocultar: ['credenciales'], lineasFirma: c => String(c.credenciales || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean) });
         }
@@ -11225,6 +11249,7 @@
                 titulo: 'ECOGRAFÍA ABDOMINAL', archivo: 'Ecografia', nombreArchivo: 'Ecografía', construirPDF: construirEcoPDF,
                 ids: { secc: 'eco-secciones', lista: 'eco-lista', cont: 'eco-lista-container', desde: 'eco-desde', hasta: 'eco-hasta', imgs: 'eco-imagenes', dz: 'eco-dropzone', file: 'eco-file', btn: 'btn-guardar-eco' },
                 fns: { quitar: 'quitarImagenEcografia', cargar: 'cargarEcografia', pdf: 'descargarEcografiaPDF', del: 'eliminarEcografia' },
+                migrar: ecoMigrarTesticulos,
                 id: null, imagenes: []
             },
             us: {
@@ -11515,7 +11540,7 @@
                         if (abre) {
                             const n = sec.campos.filter(x => x.junto === c.junto).length;
                             const cols = n >= 4 ? 'sm:grid-cols-2 lg:grid-cols-4' : (n === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2');
-                            html += `<div class="mt-3${c.gtitulo ? ' border border-gray-200 rounded-xl p-3 bg-gray-50/50' : ''}">` +
+                            html += `<div class="mt-3${c.gtitulo ? ' border border-gray-200 rounded-xl p-3 bg-gray-50/50' : ''}${c.si ? ' hidden' : ''}"${c.si ? ' ' + endoAtrSi(P, c, sec) : ''}>` +
                                 (c.gtitulo ? `<p class="text-xs font-bold text-[#154390] uppercase tracking-wide mb-2">${c.gtitulo}</p>` : '') +
                                 `<div class="grid grid-cols-1 ${cols} gap-3">`;
                         }
@@ -11559,7 +11584,7 @@
         function endoDependientes(raiz) {
             (raiz || document).querySelectorAll('[data-si-campo]').forEach(box => {
                 const ref = document.getElementById(box.dataset.siCampo);
-                const ok = ref && (ref.type === 'checkbox' ? ref.checked : ref.value === box.dataset.siValor);
+                const ok = ref && (ref.type === 'checkbox' ? ref.checked : String(box.dataset.siValor).split('|').includes(ref.value));   // 'A|B' = cualquiera de las dos
                 box.classList.toggle('hidden', !ok);
             });
         }
@@ -11598,6 +11623,7 @@
         }
 
         function endoVolcar(r, data) {
+            if (r.migrar) data = Object.assign({}, data, { campos: r.migrar(Object.assign({}, data.campos || {})) });
             const P = r.pref, campos = data.campos || {};
             r.secciones.forEach(sec => sec.campos.forEach(c => {
                 if (c.tipo === 'checks') {
@@ -16830,7 +16856,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-15.6';
+        const APP_VERSION = '2026-12-18.3';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
