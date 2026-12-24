@@ -292,6 +292,30 @@
         </div>
     </div>
 
+    <!-- Aviso: Firebase llegó a su límite del día (la causa no es la app ni el internet) -->
+    <div id="fb-cupo-aviso" style="position:fixed; inset:0; z-index:210; background:rgba(15,23,42,.55); display:none; align-items:center; justify-content:center; padding:16px" role="alertdialog" aria-labelledby="fb-cupo-tit">
+        <div style="background:#fff; border-radius:18px; max-width:440px; width:100%; max-height:92vh; overflow-y:auto; box-shadow:0 20px 50px rgba(0,0,0,.35)">
+            <div style="background:#b91c1c; color:#fff; padding:18px 20px; text-align:center">
+                <i class="fa-solid fa-database" style="font-size:30px"></i>
+                <p id="fb-cupo-tit" style="font-size:17px; font-weight:800; margin-top:8px">Servicio de guardado no disponible</p>
+            </div>
+            <div style="padding:18px 20px 20px; font-size:14px; color:#374151; line-height:1.5">
+                <p>Se ha alcanzado el <b>límite de uso diario de Firebase</b>, el servicio donde se almacena la información. Por este motivo, temporalmente no es posible guardar cambios.</p>
+                <div style="margin-top:12px; padding:10px 12px; border-radius:10px; background:#fef2f2; border:1px solid #fecaca; color:#7f1d1d">
+                    <p style="font-weight:700">Recomendaciones:</p>
+                    <p style="margin-top:4px">• <b>No cierre ni recargue</b> esta página si tiene información sin guardar.</p>
+                    <p style="margin-top:4px">• Registre por otro medio la información prioritaria.</p>
+                    <p style="margin-top:4px">• Algunas listas pueden aparecer vacías o desactualizadas. <b>La información guardada previamente se conserva.</b></p>
+                </div>
+                <p style="margin-top:12px">El servicio se restablecerá aproximadamente a las <b id="fb-cupo-hora" style="white-space:nowrap"></b></p>
+                <button type="button" data-fb-probar onclick="probarCupoFirebase()" style="margin-top:16px; width:100%; background:#154390; color:#fff; font-weight:800; font-size:15px; padding:12px; border-radius:12px; border:0; cursor:pointer">Verificar disponibilidad</button>
+                <button type="button" onclick="cerrarAvisoCupo()" style="margin-top:8px; width:100%; background:#fff; color:#6b7280; font-weight:600; font-size:13px; padding:9px; border-radius:12px; border:1px solid #e5e7eb; cursor:pointer">Entendido</button>
+            </div>
+        </div>
+    </div>
+    <!-- Franja que queda visible después de cerrar el aviso, hasta que Firebase vuelva a responder -->
+    <button type="button" id="fb-cupo-franja" onclick="abrirAvisoCupo()" style="position:fixed; left:0; right:0; bottom:0; z-index:190; display:none; width:100%; border:0; background:#b91c1c; color:#fff; font-size:13px; font-weight:700; padding:9px 14px; cursor:pointer; text-align:center"><i class="fa-solid fa-triangle-exclamation"></i> Límite diario de Firebase alcanzado. Temporalmente no es posible guardar cambios.</button>
+
     <div id="login-screen" class="fixed inset-0 bg-[#154390] flex items-center justify-center z-50 transition-opacity duration-300">
         <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-2xl w-full max-w-md mx-4">
             <div class="text-center mb-8">
@@ -3569,6 +3593,65 @@
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const auth = getAuth(app);
+
+        // ===== Detectar que Firebase llegó a su límite del día =====
+        // Cuando se acaba el cupo, Firestore no devuelve un error al guardar: reintenta en silencio y el botón se queda
+        // en «Guardando…». Lo único que lo delata es el aviso que la librería deja en la consola, por eso se escucha ahí.
+        let cupoFirebaseAgotado = false, cupoReintento = null;
+        const esErrorCupo = t => /resource[-_]exhausted|quota exceeded/i.test(t) && !/queued writes|queue length/i.test(t);
+        // El cupo se renueva a la medianoche del Pacífico: se pasa a la hora de Colombia
+        function renovacionCupo() {
+            const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(new Date()).forEach(x => { p[x.type] = Number(x.value); });
+            return new Date(Date.now() + (86400 - p.hour * 3600 - p.minute * 60 - p.second) * 1000);
+        }
+        function avisarCupoFirebase() {
+            if (cupoFirebaseAgotado) return;
+            cupoFirebaseAgotado = true;
+            const r = renovacionCupo();
+            document.getElementById('fb-cupo-hora').textContent = new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit', hour12: true }).format(r);
+            abrirAvisoCupo();
+            clearTimeout(cupoReintento);
+            cupoReintento = setTimeout(() => probarCupoFirebase(true), r - Date.now() + 120000 + Math.random() * 180000);   // poco después de renovarse, se comprueba solo
+        }
+        window.abrirAvisoCupo = function() {
+            document.getElementById('fb-cupo-aviso').style.display = 'flex';
+            document.getElementById('fb-cupo-franja').style.display = 'none';
+        };
+        window.cerrarAvisoCupo = function() {
+            document.getElementById('fb-cupo-aviso').style.display = 'none';
+            document.getElementById('fb-cupo-franja').style.display = cupoFirebaseAgotado ? 'block' : 'none';
+        };
+        // Hace un guardado mínimo de prueba (en los borradores propios) para saber si Firebase ya responde
+        window.probarCupoFirebase = async function(solo) {
+            const b = document.querySelector('[data-fb-probar]'), u = auth.currentUser;
+            if (!u) { if (!solo) showToast("Inicie sesión para verificar la disponibilidad.", true); return; }
+            if (b.disabled) return;
+            b.disabled = true; b.textContent = 'Verificando…';
+            let ok = false;
+            try {
+                const ref = doc(db, "borradores", u.uid + "_prueba");
+                const guardado = runTransaction(db, async tx => { await tx.get(ref); tx.set(ref, { prueba: new Date().toISOString() }); }).then(() => true);
+                guardado.catch(() => {});
+                ok = await Promise.race([guardado, new Promise(r => setTimeout(r, 20000, false))]);
+            } catch (e) { ok = !!e && e.code === 'permission-denied'; }   // respondió: el problema ya no es el límite
+            b.disabled = false; b.textContent = 'Verificar disponibilidad';
+            if (ok) {
+                cupoFirebaseAgotado = false; clearTimeout(cupoReintento);
+                cerrarAvisoCupo();
+                showToast("Servicio restablecido. Verifique que los últimos cambios hayan quedado guardados.");
+                if (typeof reintentarGuardadoHosp === 'function') reintentarGuardadoHosp();
+            } else if (solo) cupoReintento = setTimeout(() => probarCupoFirebase(true), 15 * 60000);
+            else showToast("El servicio aún no está disponible.", true);
+        };
+        // La librería deja ese aviso en la consola del navegador: se revisa cada mensaje y se muestra igual que siempre
+        ['error', 'warn'].forEach(m => {
+            const original = console[m].bind(console);
+            console[m] = function(...a) {
+                original(...a);
+                try { if (!cupoFirebaseAgotado && a.some(x => esErrorCupo(typeof x === 'string' ? x : String((x && x.code) || '')))) avisarCupoFirebase(); } catch (e) {}
+            };
+        });
+        window.addEventListener('unhandledrejection', ev => { const e = ev.reason; if (e && esErrorCupo(String(e.code || ''))) avisarCupoFirebase(); });
 
         // Correos de Firebase (restablecer contraseña, etc.) en español
         auth.languageCode = 'es';
@@ -13649,6 +13732,7 @@
             const m = String((e && e.message) || '');
             if (c === 'permission-denied') return 'No se pudo guardar: este usuario no tiene permiso para guardar la cuenta. Avísale a la administradora.';
             if (c === 'invalid-argument' || /maximum allowed size|exceeds/i.test(m)) return 'No se pudo guardar: Firebase rechazó los datos de la cuenta (' + (c || 'datos') + '). Avísale a la administradora.';
+            if (c === 'resource-exhausted' || cupoFirebaseAgotado) return 'No se pudo guardar: límite diario de Firebase alcanzado. No cierre esta página. Reintentando…';
             if (!c || ['unavailable', 'deadline-exceeded', 'aborted', 'failed-precondition', 'resource-exhausted', 'cancelled', 'unknown', 'internal'].includes(c) || /offline|network|fetch/i.test(m))
                 return 'No se pudo guardar. Revisa tu conexión — reintentando…' + (c && c !== 'unavailable' ? ' (' + c + ')' : '');
             return 'No se pudo guardar — reintentando… (detalle: ' + c + ')';
@@ -16934,7 +17018,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-24.1';
+        const APP_VERSION = '2026-12-24.3';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
