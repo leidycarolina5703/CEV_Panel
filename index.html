@@ -3553,7 +3553,7 @@
 
     <script type="module">
         import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
-        import { getFirestore, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, onSnapshot, deleteField, runTransaction, collection, query, where, increment } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
+        import { getFirestore, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc, onSnapshot, deleteField, runTransaction, collection, query, where, orderBy, limit, increment } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestore.js";
         import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, setPersistence, browserLocalPersistence, browserSessionPersistence, inMemoryPersistence, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 
         const firebaseConfig = {
@@ -3928,6 +3928,7 @@
                 esGestorUsuarios = false;
                 permisosActuales = {};
                 try { if (typeof reiniciarEnCursoHosp === 'function') reiniciarEnCursoHosp(); } catch (e) {}
+                try { vivoCerrarTodo(); marcarLabDeHospital._memo = null; } catch (e) {}
                 try {
                     document.getElementById('aviso-respaldo').classList.add('hidden');
                     document.getElementById('btn-respaldo').classList.add('hidden');
@@ -7311,7 +7312,7 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "formatos_anestesia"));
+                const snap = await leerLista("formatos_anestesia", document.getElementById('fmt-desde').value, document.getElementById('fmt-hasta').value);
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
 
@@ -7880,7 +7881,7 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "formatos_ortopedico"));
+                const snap = await leerLista("formatos_ortopedico", document.getElementById('orto-desde').value, document.getElementById('orto-hasta').value);
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
 
@@ -8920,7 +8921,7 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "formatos_neurologia"));
+                const snap = await leerLista("formatos_neurologia", document.getElementById('neuro-desde').value, document.getElementById('neuro-hasta').value);
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
 
@@ -9405,7 +9406,7 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "formatos_consulta"));
+                const snap = await leerLista("formatos_consulta", document.getElementById('consulta-desde').value, document.getElementById('consulta-hasta').value);
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
                 const desde = document.getElementById('consulta-desde').value;
@@ -11886,13 +11887,13 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, r.col));
+                const snap = await leerLista(r.col, document.getElementById(r.ids.desde).value, document.getElementById(r.ids.hasta).value);
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
                 // Informes de colecciones anteriores (se marcan con "colección~id")
                 for (const col of (r.colsLegado || [])) {
                     try {
-                        const sl = await getDocs(collection(db, col));
+                        const sl = await leerLista(col, '', '');
                         sl.forEach(d => { const dd = r.convertirLegado ? r.convertirLegado(col, d.data()) : d.data(); items.push({ ...dd, id: col + '~' + d.id }); });
                     } catch (e) { console.error(e); }
                 }
@@ -12932,8 +12933,74 @@
         // Guarda "local" en "ref" combinándolo con lo que otros hayan guardado.
         // opts: { parcial (true = como setDoc merge), clave (fn clave de listas), normalizar (fn) }
         // Devuelve { datos: versión final guardada, combinado: true si entraron cambios de otros }
+        // ===== Lecturas compartidas (para gastar menos lecturas de Firestore) =====
+        // Antes, cada vez que se abría una lista, se tocaba un filtro o se guardaba algo, se volvía a leer TODA la
+        // colección. Ahora la primera vez se lee y queda una conexión en vivo: lo siguiente sale de memoria, siempre
+        // al día, y Firestore solo cobra los registros que cambien. La conexión se cierra a los 30 minutos sin uso,
+        // al cerrar sesión, o cuando hay más de 8 listas abiertas (se suelta la menos usada).
+        const VIVO = new Map();
+        const VIVO_MAX = 8, VIVO_INACTIVO_MS = 30 * 60000;
+        function vivoCerrar(clave) {
+            const v = VIVO.get(clave); if (!v) return;
+            VIVO.delete(clave);
+            try { if (v.unsub) v.unsub(); } catch (e) {}
+            v.cerrado = true; v.soltar('tarde'); v.avisar();
+        }
+        function vivoCerrarTodo() { Array.from(VIVO.keys()).forEach(vivoCerrar); }
+        setInterval(() => { const t = Date.now(); VIVO.forEach((v, k) => { if (t - v.uso > VIVO_INACTIVO_MS) vivoCerrar(k); }); }, 60000);
+        function vivoAbrir(clave, col, consulta) {
+            let soltar; const cierre = new Promise(r => { soltar = r; });
+            const v = { cierre, soltar, col, snap: null, uso: Date.now(), n: 0, cambios: new Map(), pend: new Map(), esperas: [], cerrado: false, unsub: null, primera: null };
+            v.avisar = () => { const l = v.esperas; v.esperas = []; l.forEach(f => f()); };
+            VIVO.set(clave, v);
+            v.primera = new Promise((ok, mal) => {
+                v.unsub = onSnapshot(consulta, { includeMetadataChanges: true }, sn => {
+                    sn.docChanges().forEach(c => v.cambios.set(c.doc.id, ++v.n));
+                    v.snap = sn;
+                    if (!sn.metadata.fromCache) ok();   // completa: ya la confirmó el servidor
+                    v.avisar();
+                }, e => { vivoCerrar(clave); mal(e); });
+            });
+            v.primera.catch(() => {});
+            if (VIVO.size > VIVO_MAX) {
+                let vieja = null; VIVO.forEach((x, k) => { if (k !== clave && (!vieja || x.uso < VIVO.get(vieja).uso)) vieja = k; });
+                if (vieja) vivoCerrar(vieja);
+            }
+            return v;
+        }
+        // Devuelve lo mismo que getDocs(consulta). Ante cualquier duda (sin señal, demora) lee directo del servidor.
+        async function leerVivo(clave, col, consulta) {
+            const v = VIVO.get(clave) || vivoAbrir(clave, col, consulta);
+            v.uso = Date.now();
+            const lim = ms => new Promise(r => setTimeout(r, ms, 'tarde'));
+            if (await Promise.race([v.primera, v.cierre, lim(12000)]) === 'tarde') return getDocs(consulta);
+            // Si se acaba de guardar algo, se espera a que ese cambio ya esté en la lista
+            const fin = Date.now() + 2000;
+            const falta = () => { v.pend.forEach((n, id) => { if ((v.cambios.get(id) || 0) > n) v.pend.delete(id); }); return v.pend.size > 0; };
+            while (!v.cerrado && falta() && Date.now() < fin) await Promise.race([new Promise(r => v.esperas.push(r)), lim(fin - Date.now())]);
+            if (v.cerrado || v.pend.size || v.snap.metadata.fromCache) { v.pend.clear(); return getDocs(consulta); }
+            return v.snap;
+        }
+        // Guardados con transacción: la lista espera a ver el cambio de ese documento
+        function vivoAntes(ref) { const m = []; VIVO.forEach(v => { if (ref.path === v.col + '/' + ref.id) m.push([v, v.cambios.get(ref.id) || 0]); }); return m; }
+        function vivoDespues(m, ref) { m.forEach(([v, n]) => { if ((v.cambios.get(ref.id) || 0) <= n) v.pend.set(ref.id, n); }); }
+
+        // Lista por rango de fechas. Si la colección ya está en memoria no gasta lecturas; si hay fecha «Desde»
+        // se pide solo ese rango; sin «Desde» se necesita completa. Cada pantalla sigue aplicando su propio filtro.
+        // Se busca por «fecha» y también por «creado», porque los registros sin fecha se ubican por el día en que se crearon.
+        async function leerLista(col, desde, hasta) {
+            const c = collection(db, col);
+            if (!desde || VIVO.has(col)) return leerVivo(col, col, c);
+            const cond = (campo, h) => query(c, where(campo, '>=', desde), ...(h ? [where(campo, '<=', h)] : []));
+            const [a, b] = await Promise.all([getDocs(cond('fecha', hasta)), getDocs(cond('creado', hasta ? hasta + '\uf8ff' : ''))]);
+            const m = new Map(); a.forEach(d => m.set(d.id, d)); b.forEach(d => m.set(d.id, d));
+            const docs = Array.from(m.values()).sort((x, y) => x.id < y.id ? -1 : 1);   // mismo orden que la colección completa
+            return { docs, size: docs.length, empty: !docs.length, forEach: f => docs.forEach(f) };
+        }
+
         async function guardarDocSeguro(ref, local, opts) {
             opts = opts || {};
+            const marca = vivoAntes(ref);
             const parcial = opts.parcial !== false;
             const propio = _clonDoc(local);
             const base = baseDoc(ref);
@@ -12963,6 +13030,7 @@
                 final = propio;
             }
             registrarBaseDoc(ref, final);
+            vivoDespues(marca, ref);
             return { datos: final, combinado: combinado && _jDoc(final) !== _jDoc(propio) };
         }
 
@@ -13050,6 +13118,7 @@
         // Las cuentas antiguas cuyo campo «fechaEgreso» falta o quedó guardado de otra forma no saldrían en esas
         // consultas; por eso, una vez al día por equipo se revisa la colección completa y se reparan/incluyen igual,
         // de modo que NINGUNA cuenta pueda quedar fuera de las dos listas (en curso y guardadas).
+        // Si esa revisión sale limpia, se repite cada 7 días en vez de cada día.
         const ecHosp = { mapa: new Map(), listo: false, ts: 0, unsub: null, primera: null, legado: new Map(), raros: new Map(), legUnsubs: [], cargaLeg: null, renderT: null };
         function qEnCursoHosp() { return query(collection(db, "cuentas_hospital"), where('fechaEgreso', '==', '')); }
         function moduloCuentasVisible() { const sc = document.getElementById('cuentas-screen'); return !!sc && !sc.classList.contains('hidden'); }
@@ -13069,7 +13138,10 @@
             const hoy = fechaISOLocal(new Date());
             let reg = null;
             try { reg = JSON.parse(localStorage.getItem('cevLegadoHosp') || 'null'); } catch (e) { reg = null; }
-            if (reg && reg.fecha === hoy && Array.isArray(reg.ids) && Array.isArray(reg.raros)) {
+            // Si la última revisión salió limpia (ninguna cuenta antigua por reparar) alcanza con repetirla cada 7 días
+            const dias = reg && reg.fecha ? Math.round((new Date(hoy) - new Date(reg.fecha)) / 86400000) : NaN;
+            const limpia = !!reg && Array.isArray(reg.ids) && Array.isArray(reg.raros) && !reg.ids.length && !reg.raros.length;
+            if (reg && (reg.fecha === hoy || (limpia && dias > 0 && dias < 7)) && Array.isArray(reg.ids) && Array.isArray(reg.raros)) {
                 await refrescarLegadoHosp(reg.ids.concat(reg.raros));
                 return;
             }
@@ -15556,7 +15628,10 @@
             // 1) Fuente principal: registro detallado (quién retiró, para qué paciente y a qué hora)
             let eventos = [];
             try {
-                const snap = await getDocs(collection(db, "salidas_farmacia_log"));
+                const condT = [];   // solo los retiros del rango elegido
+                if (desde) condT.push(where('ts', '>=', desde.toISOString()));
+                if (hasta) condT.push(where('ts', '<=', hasta.toISOString()));
+                const snap = await getDocs(query(collection(db, "salidas_farmacia_log"), ...condT));
                 snap.forEach(d => {
                     const ev = d.data(); const t = ev.ts ? new Date(ev.ts) : null;
                     if (!t) return;
@@ -15575,9 +15650,12 @@
 
             if (eventos.some(e => !e.especie)) {
                 try {
-                    const snapC = await getDocs(collection(db, "cuentas_hospital"));
-                    const porId = {}, porHC = {};
-                    snapC.forEach(d => { const c = d.data(); if (c.especie) { porId[d.id] = c.especie; if (c.historia) porHC[String(c.historia).trim()] = c.especie; } });
+                    // Solo se consultan las cuentas de los retiros que no traen la especie
+                    const porId = {}, porHC = {}, sinEsp = eventos.filter(e => !e.especie);
+                    await Promise.all([...new Set(sinEsp.map(e => e.cuentaId).filter(Boolean))].map(async id => {
+                        const d = await getDoc(doc(db, "cuentas_hospital", id)); if (d.exists() && d.data().especie) porId[id] = d.data().especie; }));
+                    await Promise.all([...new Set(sinEsp.filter(e => !porId[e.cuentaId]).map(e => String(e.historia || '').trim()).filter(Boolean))].map(async hc => {
+                        (await getDocs(query(collection(db, "cuentas_hospital"), where('historia', '==', hc)))).forEach(d => { if (d.data().especie) porHC[hc] = d.data().especie; }); }));
                     eventos.forEach(e => { if (!e.especie) e.especie = porId[e.cuentaId] || porHC[String(e.historia || '').trim()] || ''; });
                 } catch (e) { console.error('No se pudo completar la especie:', e); }
             }
@@ -16856,7 +16934,7 @@
 
         // ===== Versión de la app: avisa cuando hay una más nueva publicada =====
         // Al publicar cambios hay que actualizar APP_VERSION (año-mes-día.número).
-        const APP_VERSION = '2026-12-18.4';
+        const APP_VERSION = '2026-12-24.1';
         (function () {
             const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
             const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(APP_VERSION);
@@ -16928,8 +17006,10 @@
             const validas = encontradas.filter(x => /^[A-Za-z0-9_-]+$/.test(x.id) && x.datos && typeof x.datos === 'object' && !x.datos.eliminado);
             if (!validas.length) { panel.innerHTML = '<p class="text-sm text-red-600">No se encontraron cuentas para restaurar en los archivos elegidos.</p>'; return; }
             panel.innerHTML = `<p class="text-sm text-gray-500"><i class="fa-solid fa-spinner fa-spin"></i> Comparando ${validas.length} cuenta(s) con las de la app…</p>`;
-            const snap = await getDocs(collection(db, "cuentas_hospital"));
-            const actuales = {}; snap.forEach(d => { actuales[d.id] = d.data(); });
+            // Solo se consultan las cuentas que vienen en el respaldo
+            const actuales = {}, idsRest = [...new Set(validas.map(x => x.id))];
+            for (let k = 0; k < idsRest.length; k += 25)
+                (await Promise.all(idsRest.slice(k, k + 25).map(id => getDoc(doc(db, "cuentas_hospital", id))))).forEach(d => { if (d.exists()) actuales[d.id] = d.data(); });
             restHospLista = validas.map(x => {
                 const a = actuales[x.id];
                 let estado, marcar;
@@ -17034,7 +17114,7 @@
             panel.classList.remove('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "cuentas_hospital"));
+                const snap = await getDocs(query(collection(db, "cuentas_hospital"), where('eliminado', '==', true)));   // solo la papelera
                 let items = [];
                 snap.forEach(d => items.push({ id: d.id, ...d.data() }));
                 items = items.filter(it => it.eliminado === true);
@@ -17136,7 +17216,7 @@
             if (esAdmin !== true) { showToast("Solo el administrador puede eliminar cuentas de forma definitiva.", true); return; }
             let ids = [];
             try {
-                const snap = await getDocs(collection(db, "cuentas_hospital"));
+                const snap = await getDocs(query(collection(db, "cuentas_hospital"), where('eliminado', '==', true)));
                 snap.forEach(d => { if (d.data().eliminado === true) ids.push(d.id); });
             } catch (e) { showToast("No se pudo consultar las cuentas eliminadas.", true); console.error(e); return; }
             if (ids.length === 0) { showToast("No hay cuentas eliminadas para borrar.", true); return; }
@@ -18971,7 +19051,7 @@
             resumen.classList.add('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "cuentas_laboratorio"));
+                const snap = await leerLista("cuentas_laboratorio", '', '');   // los filtros de esta pantalla ya no vuelven a leer
                 let items = [];
                 snap.forEach(dd => { const it = { id: dd.id, ...dd.data() }; if (it.origen === 'hospitalizacion' && !it.anulada) items.push(it); });
                 await completarInfoLabHosp(items);
@@ -19123,7 +19203,11 @@
             const fechas = pend.map(fechaDe).filter(Boolean).sort();
             let desdeEgr = '';
             if (fechas.length) { const d0 = new Date(fechas[0] + 'T00:00:00'); d0.setDate(d0.getDate() - 15); desdeEgr = fechaISOLocal(d0); }
-            const [enCurso, egresadas] = await Promise.all([obtenerEnCursoHosp(), leerEgresadasHosp(desdeEgr, '')]);
+            // Es solo para la etiqueta de la lista: las egresadas ya leídas se reutilizan por 10 minutos
+            const memo = marcarLabDeHospital._memo;
+            const sirve = memo && Date.now() - memo.ts < 600000 && (!memo.desde || (desdeEgr && memo.desde <= desdeEgr));
+            const [enCurso, egresadas] = await Promise.all([obtenerEnCursoHosp(), sirve ? memo.items : leerEgresadasHosp(desdeEgr, '')]);
+            if (!sirve) marcarLabDeHospital._memo = { ts: Date.now(), desde: desdeEgr, items: egresadas };
             const vistos = new Set(), docsH = [];
             enCurso.concat(egresadas).forEach(c => { if (!vistos.has(c.id)) { vistos.add(c.id); docsH.push(c); } });
             const porHC = {};
@@ -19147,7 +19231,7 @@
             resumen.classList.add('hidden');
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, "cuentas_laboratorio"));
+                const snap = await leerLista("cuentas_laboratorio", document.getElementById('lab-desde').value, document.getElementById('lab-hasta').value);
                 let items = [];
                 snap.forEach(dd => items.push({ id: dd.id, ...dd.data() }));
 
@@ -19472,9 +19556,17 @@
             if (selM) selM.value = (m || '00');
         }
 
+        // Se piden las visitas desde el mes anterior en adelante; al ir a semanas más antiguas se trae lo que falte.
+        let citasDesde = '';
+        const citasDesdePara = f => { const [y, m] = f.split('-').map(Number); return isoDe(new Date(y, m - 2, 1)); };
+        let citasTurno = 0;   // si se piden dos cargas seguidas, solo cuenta la última
         async function cargarCitas() {
+            const turno = ++citasTurno;
             try {
-                const snap = await getDocs(collection(db, "citas"));
+                const nec = citasDesdePara(agendaDiaSel && agendaDiaSel < fechaLocalISO() ? agendaDiaSel : fechaLocalISO());
+                if (!citasDesde || nec < citasDesde) { if (citasDesde) vivoCerrar('citas|' + citasDesde); citasDesde = nec; }
+                const snap = await leerVivo('citas|' + citasDesde, 'citas', query(collection(db, "citas"), where('fecha', '>=', citasDesde)));
+                if (turno !== citasTurno) return;
                 todasCitas = [];
                 snap.forEach(dd => { todasCitas.push({ id: dd.id, ...dd.data() }); registrarBaseDoc(dd.ref, dd.data()); });
             } catch (e) {
@@ -19486,6 +19578,9 @@
 
         function refrescarVistaAgenda() {
             renderSemanaAgenda();
+            // Semana anterior a lo cargado: se traen esas visitas y se vuelve a pintar
+            if (citasDesde && isoDe(inicioSemana(agendaDiaSel)) < citasDesde)
+                cargarCitas().then(() => renderSemanaAgenda());
         }
 
         // Nombre conservado: recarga datos y refresca la vista
@@ -20370,7 +20465,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
 
         async function cargarRondaPacientes() {
             try {
-                const snap = await getDocs(collection(db, RM_COL));
+                const snap = await leerLista(RM_COL, '', '');
                 rmPacientes = [];
                 snap.forEach(d => rmPacientes.push({ id: d.id, ...d.data() }));
             } catch (e) { console.error(e); showToast("No se pudieron cargar los pacientes.", true); }
@@ -22504,6 +22599,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                         envio.actualizadoEn = ahora; envio.actualizadoPor = quien;
                         return envio;
                     };
+                    const marcaVivo = vivoAntes(ref);
                     try {
                         await runTransaction(db, async tx => {
                             const snap = await tx.get(ref);
@@ -22515,6 +22611,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                         else if (e && e.code === 'permission-denied') throw e;
                         else { console.warn('Guardado combinado no disponible (se guarda normal):', e); await updateDoc(ref, armarEnvio(null)); }
                     }
+                    vivoDespues(marcaVivo, ref);
                     Object.keys(upd).forEach(k => rmSetPath(rmBase, k, rmClon(combinadas[k] !== undefined ? combinadas[k] : upd[k])));
                     const hayComb = Object.keys(combinadas).filter(k => rmJ(combinadas[k]) !== rmJ(limpio[k]));
                     if (hayComb.length && rmActual === actual) {
@@ -23460,7 +23557,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
         async function turnoEgresadosRonda() {
             const porHC = {}, porNombre = {};
             try {
-                const snap = await getDocs(collection(db, 'rondas_pacientes'));
+                const snap = await leerLista('rondas_pacientes', '', '');
                 const hcN = t => String(t || '').replace(/\D/g, '');
                 const nomN = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
                 snap.forEach(x => {
@@ -23637,12 +23734,27 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
         const turnoClave = d => (d.fecha || '') + '|' + (TURNO_ORDEN_DIA[d.turno] || 1) + '|' + (d.creado || '');
         const turnoEtiqueta = d => `${turnoDiaSem(d.fecha)} ${turnoFechaCorta(d.fecha)} · ${d.turno || '—'} · ${d.auxiliar || '—'}`;
 
+        // Entregas de turno: lo habitual son los últimos 60 días (una sola conexión para inicio, tablero y turno anterior).
+        // Para fechas más antiguas se pide solo ese rango y, sin fecha «Desde», la colección completa.
+        const turnoCorte = () => { const d = new Date(turnoHoy() + 'T00:00:00'); d.setDate(d.getDate() - 60); return turnoISO(d); };
+        async function leerTurnos(desde, hasta) {
+            const c = collection(db, TURNO_COL), corte = turnoCorte();
+            if (!desde || VIVO.has(TURNO_COL)) return leerVivo(TURNO_COL, TURNO_COL, c);
+            if (desde >= corte) return leerVivo(TURNO_COL + '|' + corte, TURNO_COL, query(c, where('fecha', '>=', corte)));
+            return getDocs(query(c, where('fecha', '>=', desde), ...(hasta ? [where('fecha', '<=', hasta)] : [])));
+        }
+        let turnoTodosDesde = '';   // '' = están todas
+        // ¿Lo cargado alcanza para encontrar el turno anterior a esa fecha?
+        const turnoTodosAlcanza = f => !turnoTodosDesde || (f > turnoTodosDesde && turnoTodos.some(x => (x.fecha || '') && x.fecha < f));
         async function turnoCargarTodos() {
-            try {
-                const snap = await getDocs(collection(db, TURNO_COL));
-                const out = [];
+            const cargar = async desde => {
+                const snap = await leerTurnos(desde), out = [];
                 snap.forEach(x => { if (!x.id.startsWith('_')) out.push({ id: x.id, ...x.data() }); });
-                turnoTodos = out;
+                turnoTodos = out; turnoTodosDesde = desde;
+            };
+            try {
+                await cargar(turnoCorte());
+                if (!turnoTodosAlcanza(turnoRecoger().fecha || turnoHoy())) await cargar('');
             } catch (e) { console.error('turnos', e); }
         }
 
@@ -23966,7 +24078,8 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
 
         window.turnoCambio = function() {
             turnoActualizarAvance();
-            if (!turnoId && turnoTodos) { const d0 = turnoRecoger(); const k = d0.fecha + '|' + d0.turno; if (k !== turnoCambio._k) { turnoCambio._k = k; turnoPintarAnterior(); } }
+            if (!turnoId && turnoTodos) { const d0 = turnoRecoger(); const k = d0.fecha + '|' + d0.turno; if (k !== turnoCambio._k) { turnoCambio._k = k; turnoPintarAnterior();
+                if (turnoTodos.length && !turnoTodosAlcanza(d0.fecha || turnoHoy())) turnoCargarTodos().then(() => { if (!turnoId) turnoPintarAnterior(); }); } }
             if (!puedeEditar('entrega_turno')) return;
             turnoPendiente = true;
             clearTimeout(turnoTimer);
@@ -24090,7 +24203,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
                 const desde = turnoISO(lun), hastaS = turnoISO(dom);
                 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
                 document.getElementById('tur-inicio-semana').textContent = `${lun.getDate()} ${MES[lun.getMonth()]} – ${dom.getDate()} ${MES[dom.getMonth()]} ${dom.getFullYear()}`;
-                const snap = await getDocs(collection(db, TURNO_COL));
+                const snap = await leerTurnos(desde, hastaS);
                 let items = [];
                 snap.forEach(x => { if (!x.id.startsWith('_')) items.push({ id: x.id, ...x.data() }); });
                 items = items.filter(it => (it.fecha || '') >= desde && (it.fecha || '') <= hastaS);
@@ -24163,7 +24276,7 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
             cont.innerHTML = '<div class="text-center py-4"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
                 const desde = document.getElementById('tur-desde').value, hasta = document.getElementById('tur-hasta').value;
-                const snap = await getDocs(collection(db, TURNO_COL));
+                const snap = await leerTurnos(desde, hasta);
                 let items = [];
                 snap.forEach(x => { if (!x.id.startsWith('_')) items.push({ id: x.id, ...x.data() }); });
                 items = items.filter(it => (!desde || (it.fecha || '') >= desde) && (!hasta || (it.fecha || '') <= hasta));
@@ -24444,9 +24557,10 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
             const cont = document.getElementById('tur-nov-lista'); if (!cont) return;
             cont.innerHTML = '<div class="text-center py-6"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
-                const snap = await getDocs(collection(db, TURNO_COL));
                 const turnos = [];
-                snap.forEach(x => { if (!x.id.startsWith('_')) turnos.push({ id: x.id, ...x.data() }); });
+                const juntar = sn => { turnos.length = 0; sn.forEach(x => { if (!x.id.startsWith('_')) turnos.push({ id: x.id, ...x.data() }); }); };
+                juntar(await leerTurnos(turnoCorte()));
+                if (!turnos.some(t => (t.fecha || '') && t.fecha < turnoHoy())) juntar(await leerTurnos(''));   // el anterior es de hace más de 60 días
                 const orden = { 'Día completo': 0, 'Mañana': 1, 'Tarde': 2, 'Noche': 3, 'Domingo / Festivo': 4 };
                 // Solo los turnos de HOY y el turno inmediatamente anterior (normalmente el de anoche)
                 const hoy = turnoHoy();
@@ -24613,9 +24727,11 @@ const RM_STOY = [[1,70,20,1.3,40,78],[2,118,33.6,2.2,67,105],[3,160,45.6,3.0,91,
             kp.innerHTML = '<div class="col-span-full text-center py-6"><div class="loader mx-auto mb-2"></div><p class="text-gray-500 text-sm">Cargando...</p></div>';
             try {
                 const desde = document.getElementById('tur-seg-desde').value, hasta = document.getElementById('tur-seg-hasta').value;
-                const snap = await getDocs(collection(db, TURNO_COL));
+                const snap = await leerTurnos(desde, hasta);
                 const items = [];
                 turnoPrimeraFecha = '';
+                // La primera lista registrada se pide aparte (una sola lectura)
+                if (desde) (await getDocs(query(collection(db, TURNO_COL), where('fecha', '>', ''), orderBy('fecha'), limit(1)))).forEach(x => { turnoPrimeraFecha = x.data().fecha; });
                 snap.forEach(x => { if (!x.id.startsWith('_')) { const d = x.data();
                     if (d.fecha && (!turnoPrimeraFecha || d.fecha < turnoPrimeraFecha)) turnoPrimeraFecha = d.fecha;
                     if ((!desde || (d.fecha || '') >= desde) && (!hasta || (d.fecha || '') <= hasta)) items.push({ id: x.id, ...d }); } });
